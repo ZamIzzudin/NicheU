@@ -14,6 +14,14 @@ const { HttpsProxyAgent } = require('https-proxy-agent') as {
 const { SocksProxyAgent } = require('socks-proxy-agent') as {
   SocksProxyAgent: new (url: string) => any;
 };
+
+/**
+ * Versi WA web terkini (known-good). WhatsApp MENOLAK versi client stale
+ * dengan "Connection Failure" saat handshake. URL fetch version upstream
+ * Baileys sudah mati (404), jadi fallback ini WAJIB fresh — ambil dari
+ * baileys-version baked @whiskeysockets/baileys terbaru saat release.
+ */
+const RECENT_WA_VERSION: [number, number, number] = [2, 3000, 1056491763];
 import pino from 'pino';
 import { Boom } from '@hapi/boom';
 import fs from 'fs';
@@ -344,15 +352,28 @@ export class WhatsAppBot {
 
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
       const proxyAgent = this.buildProxyAgent();
-      const { version, isLatest } = await fetchLatestBaileysVersion(
-        proxyAgent ? { httpsAgent: proxyAgent, proxy: false } : {}
-      ).catch(() => ({
-        version: [2, 3000, 1015901307] as [number, number, number],
-        isLatest: false,
-      }));
+
+      // Safety net: pakai versi terbaru hasil fetch kalau berhasil;
+      // kalau fetch gagal/stale (URL upstream 404), pakai versi baked terkini.
+      // Versi stale = ditolak WhatsApp ("Connection Failure").
+      let version: [number, number, number] = RECENT_WA_VERSION;
+      let versionIsFresh = false;
+      try {
+        const fetched = await fetchLatestBaileysVersion();
+        if (
+          fetched?.isLatest &&
+          Array.isArray(fetched.version) &&
+          (fetched.version as number[]).length === 3
+        ) {
+          version = fetched.version as [number, number, number];
+          versionIsFresh = true;
+        }
+      } catch {
+        // keep baked recent version
+      }
 
       console.log(
-        `📱 Starting WA socket (Baileys WA v${version.join('.')}${isLatest ? '' : ' ~fallback'})...`
+        `📱 Starting WA socket (Baileys WA v${version.join('.')}${versionIsFresh ? '' : ' ~recent-baked'})...`
       );
 
       this.connectionStatus = this.currentQRCode ? 'qr' : 'connecting';
