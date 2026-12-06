@@ -146,6 +146,52 @@ export class WhatsAppBot {
     await this.initializeSocket();
   }
 
+  /**
+   * Import session pairing dari folder whatsapp_auth lokal (mis. hasil pairing
+   * di jaringan rumah yang tidak diblokir Meta) tanpa scan QR ulang.
+   * Berguna saat IP server diblokir untuk pairing baru.
+   */
+  async importSession(files: Record<string, string>): Promise<{ imported: number }> {
+    const entries = Object.entries(files || {});
+    if (!entries.length) throw new Error('No session files provided');
+    for (const [name, b64] of entries) {
+      const safe = path.basename(name);
+      if (safe !== name || !safe.endsWith('.json')) {
+        throw new Error(`Invalid session file name: ${name}`);
+      }
+      if (typeof b64 !== 'string' || !b64) {
+        throw new Error(`Empty session file: ${name}`);
+      }
+    }
+    if (!files['creds.json']) {
+      throw new Error('creds.json missing — not a valid pairing session');
+    }
+
+    const authDir = path.resolve(process.cwd(), env.whatsappAuthDir);
+    console.log(`📥 Importing WhatsApp session (${entries.length} files)...`);
+
+    this.intentionalStop = true;
+    this.clearReconnectTimer();
+    await this.closeSocket();
+
+    // Replace isi auth dir dengan session yang diimport
+    this.clearAuthDir();
+    for (const [name, b64] of entries) {
+      fs.writeFileSync(path.join(authDir, name), Buffer.from(b64, 'base64'));
+    }
+
+    this.currentQRCode = null;
+    this.qrUpdatedAt = null;
+    this.reconnectAttempts = 0;
+    this.lastError = null;
+    this.connectionStatus = 'connecting';
+    this.intentionalStop = false;
+
+    await this.initializeSocket();
+    console.log('✓ Session imported — attempting to connect with existing creds (no QR)');
+    return { imported: entries.length };
+  }
+
   async disconnect(): Promise<void> {
     this.intentionalStop = true;
     this.clearReconnectTimer();

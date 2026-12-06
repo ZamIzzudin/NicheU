@@ -1,4 +1,5 @@
 import { Router, Request, Response, NextFunction } from 'express';
+import path from 'path';
 import { env } from '../config/env';
 import { Database } from '../db/mongo';
 import { ToolRegistry } from '../domain/tools/registry';
@@ -571,6 +572,48 @@ export function createApiRouter(deps: {
       });
     } catch (error: any) {
       res.status(500).json({ error: error.message || 'Failed to restart pairing' });
+    }
+  });
+
+  // Import session pairing (dari folder whatsapp_auth lokal) tanpa scan QR.
+  // Body: { files: { "<nama>.json": "<base64>" } }
+  router.post('/whatsapp/session', async (req, res) => {
+    try {
+      const files = req.body?.files;
+      if (!files || typeof files !== 'object' || Array.isArray(files)) {
+        return res.status(400).json({
+          error: 'Body harus berupa { files: { "nama.json": "<base64>" } }',
+        });
+      }
+      const entries = Object.entries(files);
+      if (!entries.length) {
+        return res.status(400).json({ error: 'files kosong' });
+      }
+      if (entries.length > 300) {
+        return res.status(400).json({ error: 'Terlalu banyak file (max 300)' });
+      }
+      for (const [name, b64] of entries) {
+        if (
+          typeof name !== 'string' ||
+          path.basename(name) !== name ||
+          !name.endsWith('.json')
+        ) {
+          return res.status(400).json({ error: `Nama file tidak valid: ${name}` });
+        }
+        if (typeof b64 !== 'string' || !b64) {
+          return res.status(400).json({ error: `Isi file tidak valid: ${name}` });
+        }
+      }
+      const result = await whatsappBot.importSession(files);
+      res.json({
+        success: true,
+        imported: result.imported,
+        message:
+          'Session diimport. Bot mencoba connect dengan creds lama (tanpa QR). Cek /api/whatsapp/status.',
+        status: whatsappBot.getStatus(),
+      });
+    } catch (error: any) {
+      res.status(500).json({ error: error.message || 'Failed to import session' });
     }
   });
 
