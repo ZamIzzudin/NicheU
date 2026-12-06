@@ -14,6 +14,10 @@ services:
       dockerfile: Dockerfile
     image: niche-daily:latest
     restart: unless-stopped
+    # Fix container DNS (resolver host bermasalah untuk domain eksternal)
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     ports:
       - "${HOST_WEB_PORT:-3000}:3000"
     env_file:
@@ -24,6 +28,8 @@ services:
       PORT: 4000
       WEB_PORT: 3000
       WHATSAPP_AUTH_DIR: /app/whatsapp_auth
+      # Opsional: proxy koneksi WhatsApp (http:// atau socks5://) saat IP server diblokir Meta
+      WHATSAPP_PROXY_URL: ${WHATSAPP_PROXY_URL:-}
       # Camofox pass-through (Dokploy Environment → compose → container)
       CAMOFOX_URL: ${CAMOFOX_URL:-http://camofox:9377}
       CAMOFOX_ACCESS_KEY: ${CAMOFOX_ACCESS_KEY:-}

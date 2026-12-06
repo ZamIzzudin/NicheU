@@ -27,6 +27,12 @@ services:
       dockerfile: Dockerfile
     image: niche-daily:latest
     restart: unless-stopped
+    # Fix container DNS: beberapa host/VPS resolver-nya bermasalah untuk domain eksternal
+    # (gejala: koneksi ke IP langsung sukses, tapi web.whatsapp.com/github gagal resolve).
+    # Docker tetap menyelesaikan nama service (camofox/mongo) via embedded DNS.
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     expose:
       - "3000"
     ports:
@@ -56,6 +62,8 @@ services:
       MEMORY_RETRIEVAL_LIMIT: ${MEMORY_RETRIEVAL_LIMIT:-5}
       HISTORY_MAX_MESSAGES: ${HISTORY_MAX_MESSAGES:-24}
       WHATSAPP_AUTH_DIR: /app/whatsapp_auth
+      # Opsional: proxy koneksi WhatsApp (http:// atau socks5://) saat IP server diblokir Meta
+      WHATSAPP_PROXY_URL: ${WHATSAPP_PROXY_URL:-}
       ALLOW_LID_OWNER_FALLBACK: ${ALLOW_LID_OWNER_FALLBACK:-true}
       # Web search (camofox) — must be listed so Dokploy env reaches the container
       CAMOFOX_URL: ${CAMOFOX_URL:-http://camofox:9377}

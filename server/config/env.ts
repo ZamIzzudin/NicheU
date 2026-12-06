@@ -87,6 +87,8 @@ export const env = {
   enableQuietHours: bool('ENABLE_QUIET_HOURS', true),
   scheduleTickMs: num('SCHEDULE_TICK_MS', 30000),
   whatsappAuthDir: process.env.WHATSAPP_AUTH_DIR || 'whatsapp_auth',
+  /** Opsional: proxy untuk koneksi WhatsApp (http:// atau socks5://) — berguna saat IP server diblokir Meta. */
+  whatsappProxyUrl: trimEnv('WHATSAPP_PROXY_URL') || '',
   /** Wait this long after last user bubble before replying (merge multipesan). */
   userBubbleDebounceSec: num('USER_BUBBLE_DEBOUNCE_SEC', 120),
   /** Camofox browser server base URL (REST anti-detection, repo jo-inc/camofox-browser). */

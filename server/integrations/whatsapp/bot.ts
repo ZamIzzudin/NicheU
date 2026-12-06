@@ -6,6 +6,14 @@ import makeWASocket, {
   makeCacheableSignalKeyStore,
   downloadMediaMessage,
 } from '@whiskeysockets/baileys';
+// Proxy agents dimuat via require runtime: paket modern (exports-only) tidak
+// kompatibel dengan moduleResolution "node", tapi jalan normal di output CommonJS.
+const { HttpsProxyAgent } = require('https-proxy-agent') as {
+  HttpsProxyAgent: new (url: string) => any;
+};
+const { SocksProxyAgent } = require('socks-proxy-agent') as {
+  SocksProxyAgent: new (url: string) => any;
+};
 import pino from 'pino';
 import { Boom } from '@hapi/boom';
 import fs from 'fs';
@@ -262,6 +270,20 @@ export class WhatsAppBot {
     }
   }
 
+  /** Bangun proxy agent (HTTP/SOCKS) dari WHATSAPP_PROXY_URL; undefined jika tidak diset. */
+  private buildProxyAgent(): any | undefined {
+    const url = env.whatsappProxyUrl.trim();
+    if (!url) return undefined;
+    try {
+      const agent = /^socks/i.test(url) ? new SocksProxyAgent(url) : new HttpsProxyAgent(url);
+      console.log(`🔀 WhatsApp connection via proxy: ${url}`);
+      return agent;
+    } catch (error: any) {
+      console.warn('Invalid WHATSAPP_PROXY_URL, ignoring proxy:', error?.message || error);
+      return undefined;
+    }
+  }
+
   private async initializeSocket(): Promise<void> {
     if (this.starting) return;
     this.starting = true;
@@ -275,7 +297,10 @@ export class WhatsAppBot {
       }
 
       const { state, saveCreds } = await useMultiFileAuthState(authDir);
-      const { version, isLatest } = await fetchLatestBaileysVersion().catch(() => ({
+      const proxyAgent = this.buildProxyAgent();
+      const { version, isLatest } = await fetchLatestBaileysVersion(
+        proxyAgent ? { httpsAgent: proxyAgent, proxy: false } : {}
+      ).catch(() => ({
         version: [2, 3000, 1015901307] as [number, number, number],
         isLatest: false,
       }));
@@ -299,7 +324,9 @@ export class WhatsAppBot {
         syncFullHistory: false,
         generateHighQualityLinkPreview: false,
         getMessage: async () => undefined,
-      });
+        // Proxy agent untuk WS ke WhatsApp (escape hatch saat IP server diblokir Meta)
+        ...(proxyAgent ? { agent: proxyAgent } : {}),
+      } as any);
 
       this.socket.ev.on('creds.update', saveCreds);
 
