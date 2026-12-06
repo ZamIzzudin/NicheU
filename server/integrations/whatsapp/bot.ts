@@ -483,9 +483,14 @@ export class WhatsAppBot {
     const authDir = path.resolve(process.cwd(), env.whatsappAuthDir);
     try {
       if (fs.existsSync(authDir)) {
-        fs.rmSync(authDir, { recursive: true, force: true });
+        // Docker volume mountpoint cannot be removed itself (EBUSY);
+        // clear the contents instead so pairing truly starts fresh.
+        for (const entry of fs.readdirSync(authDir)) {
+          fs.rmSync(path.join(authDir, entry), { recursive: true, force: true });
+        }
+      } else {
+        fs.mkdirSync(authDir, { recursive: true });
       }
-      fs.mkdirSync(authDir, { recursive: true });
       console.log('🧹 Cleared whatsapp_auth');
     } catch (error: any) {
       console.warn('Failed clearing auth dir:', error.message);

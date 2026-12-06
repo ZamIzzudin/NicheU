@@ -148,9 +148,26 @@ Language can be Indonesian. If missing fields, invent gentle defaults for a warm
 
   async update(userId: string, updates: Partial<PersonaProfile>): Promise<PersonaProfile> {
     const existing = await this.get(userId);
-    if (!existing) throw new Error('Persona not found');
-    const next = { ...existing, ...updates, userId, updatedAt: new Date() };
-    await this.db.personas.updateOne({ userId }, { $set: next });
+    const now = new Date();
+    // Upsert: allow seeding persona via API even when none exists yet
+    const next: PersonaProfile = {
+      ...(existing ?? {
+        userId,
+        name: 'Aku',
+        role: 'pasangan',
+        speechStyle: 'hangat, natural, sedikit manja, bahasa Indonesia sehari-hari',
+        traits: ['perhatian', 'supportif', 'humoris'],
+        relationshipToUser: 'pasangan',
+        boundaries: '',
+        timezone: env.timezone,
+        onboarded: false,
+        createdAt: now,
+      }),
+      ...updates,
+      userId,
+      updatedAt: now,
+    };
+    await this.db.personas.updateOne({ userId }, { $set: next }, { upsert: true });
     return next;
   }
 

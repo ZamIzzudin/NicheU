@@ -63,6 +63,8 @@ COPY --from=server-deps /app/node_modules ./node_modules
 COPY --from=server-build /app/dist ./dist
 COPY package.json package-lock.json* ./
 COPY server/domain/persona/nisa-fewshot.json ./server/domain/persona/nisa-fewshot.json
+# Seed/maintenance scripts (e.g. node scripts/seed-persona.js inside container)
+COPY scripts ./scripts
 
 # web runtime
 COPY --from=web-build /app/web/.next ./web/.next
