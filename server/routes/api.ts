@@ -12,7 +12,7 @@ import { UserStateService } from '../domain/state/service';
 import { BotService } from '../domain/bots/service';
 import { WhatsAppBot } from '../integrations/whatsapp/bot';
 import { Client } from '../core/client';
-import { MoodLabel } from '../../shared/types';
+import { Memory, MoodLabel } from '../../shared/types';
 import { buildClockContext } from '../utils/time';
 
 export function createApiRouter(deps: {
@@ -334,17 +334,35 @@ export function createApiRouter(deps: {
     }
   });
 
-  // Memories
+  // Memories — mendukung pagination (page/pageSize) dan pencarian
   router.get('/memories', async (req, res) => {
     try {
       const uid = (req.query.userId as string) || userId();
       const query = (req.query.query as string) || '';
-      const limit = req.query.limit ? parseInt(String(req.query.limit), 10) : 50;
-      const safeLimit = Math.min(100, Math.max(1, limit));
-      const memories = query.trim()
-        ? await memoryService.search(uid, query, safeLimit)
-        : await memoryService.recent(uid, safeLimit);
-      res.json({ memories });
+      const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
+      const pageSize = Math.min(50, Math.max(1, parseInt(String(req.query.pageSize || '10'), 10) || 10));
+      const skip = (page - 1) * pageSize;
+
+      let memories: Memory[] = [];
+      let total = 0;
+
+      if (query.trim()) {
+        // Pencarian: ambil cukup hasil utk halaman ini; total diperkirakan via regex teks
+        const fetched = await memoryService.search(uid, query, skip + pageSize);
+        memories = fetched.slice(skip, skip + pageSize);
+        total = await db.memories.countDocuments({
+          userId: uid,
+          content: {
+            $regex: query.trim().split(/\s+/).slice(0, 4).join('|'),
+            $options: 'i',
+          },
+        } as any);
+      } else {
+        total = await db.memories.countDocuments({ userId: uid });
+        memories = await memoryService.recent(uid, pageSize, skip);
+      }
+
+      res.json({ memories, total, page, pageSize });
     } catch (error: any) {
       res.status(500).json({ error: error.message });
     }

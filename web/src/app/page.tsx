@@ -491,22 +491,33 @@ function MemoryPanel() {
     messageCount?: number;
   } | null>(null);
   const [query, setQuery] = useState('');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [hygiening, setHygiening] = useState(false);
 
-  const load = async (q: string) => {
+  const load = async (q: string, p: number, ps: number) => {
     setLoading(true);
     try {
       const [memRes, statsRes, recapRes, dayRes] = await Promise.all([
-        axios.get('/api/memories', { params: { query: q.trim() || undefined, limit: 50 } }),
+        axios.get('/api/memories', {
+          params: { query: q.trim() || undefined, page: p, pageSize: ps },
+        }),
         axios.get('/api/memories/stats'),
         axios.get('/api/memories/consolidations'),
         axios.get('/api/conversation/day'),
       ]);
       setMemories(memRes.data.memories || []);
+      setTotal(Number(memRes.data.total) || 0);
       setStats(statsRes.data);
       setRecaps(recapRes.data.recaps || []);
       setDay(dayRes.data);
+      // Jika halaman melebihi total (mis. setelah hygiene menghapus data), pindah ke halaman terakhir
+      const t = Number(memRes.data.total) || 0;
+      if (t > 0 && p > Math.ceil(t / ps)) {
+        setPage(Math.max(1, Math.ceil(t / ps)));
+      }
     } catch (e) {
       console.error(e);
     } finally {
@@ -514,16 +525,27 @@ function MemoryPanel() {
     }
   };
 
+  // Reset ke halaman 1 saat query berubah
   useEffect(() => {
-    const t = setTimeout(() => load(query), 350);
-    return () => clearTimeout(t);
+    setPage(1);
   }, [query]);
+
+  // Muat data saat query/page/pageSize berubah (debounce utk pencarian)
+  useEffect(() => {
+    const t = setTimeout(() => load(query, page, pageSize), 350);
+    return () => clearTimeout(t);
+  }, [query, page, pageSize]);
+
+  const totalPages = Math.max(1, Math.ceil(total / pageSize));
+  const safePage = Math.min(page, totalPages);
+  const from = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
+  const to = Math.min(total, safePage * pageSize);
 
   const runHygiene = async () => {
     setHygiening(true);
     try {
       await axios.post('/api/memories/hygiene');
-      await load(query);
+      await load(query, safePage, pageSize);
     } catch (e: any) {
       alert(e?.response?.data?.error || 'Gagal menjalankan hygiene');
     } finally {
@@ -655,9 +677,86 @@ function MemoryPanel() {
             ))}
           </div>
         )}
+
+        {/* Pagination */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-ink/10 pt-4">
+          <span className="text-xs text-ink-soft">
+            Menampilkan {from}–{to} dari {total} memori
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <PageBtn disabled={safePage <= 1} onClick={() => setPage(safePage - 1)}>
+              ‹
+            </PageBtn>
+            {pageWindow(safePage, totalPages).map((n, i) =>
+              n === '...' ? (
+                <span key={`ellipsis-${i}`} className="px-1.5 text-sm text-ink-soft">
+                  …
+                </span>
+              ) : (
+                <PageBtn key={n} active={n === safePage} onClick={() => setPage(n)}>
+                  {n}
+                </PageBtn>
+              )
+            )}
+            <PageBtn disabled={safePage >= totalPages} onClick={() => setPage(safePage + 1)}>
+              ›
+            </PageBtn>
+          </div>
+          <select
+            value={pageSize}
+            onChange={(e) => {
+              setPageSize(Number(e.target.value));
+              setPage(1);
+            }}
+            className="rounded-pill border border-ink/15 bg-paper px-3 py-1.5 text-xs font-semibold text-brown focus:border-sage focus:outline-none"
+          >
+            <option value={10}>10 / hal</option>
+            <option value={25}>25 / hal</option>
+            <option value={50}>50 / hal</option>
+          </select>
+        </div>
       </Card>
     </div>
   );
+}
+
+function PageBtn({
+  children,
+  active,
+  disabled,
+  onClick,
+}: {
+  children: React.ReactNode;
+  active?: boolean;
+  disabled?: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      onClick={onClick}
+      disabled={disabled}
+      className={`flex h-9 min-w-9 items-center justify-center rounded-pill px-3 text-sm font-semibold transition-colors ${
+        active
+          ? 'bg-brown text-cream shadow-soft-sm'
+          : 'border border-ink/10 bg-paper text-brown hover:bg-cream-deep'
+      } disabled:cursor-not-allowed disabled:opacity-40`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Jendela nomor halaman: 1 ... (sekitar halaman aktif) ... terakhir */
+function pageWindow(current: number, total: number): Array<number | '...'> {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1);
+  const pages: Array<number | '...'> = [1];
+  const start = Math.max(2, current - 1);
+  const end = Math.min(total - 1, current + 1);
+  if (start > 2) pages.push('...');
+  for (let i = start; i <= end; i++) pages.push(i);
+  if (end < total - 1) pages.push('...');
+  pages.push(total);
+  return pages;
 }
 
 /* ============================== TOOLS ============================== */
