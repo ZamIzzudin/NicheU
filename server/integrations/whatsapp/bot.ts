@@ -33,6 +33,22 @@ interface MessageRef {
   /** Berapa lama sejak pesan user SEBELUM ini (ms). Infinity = pesan pertama/boot. */
   quietGapMs: number;
 }
+
+/**
+ * Satu pesan user dalam buffer bubble — disimpan KRONOLOGIS (urutan kedatangan).
+ * Merge lama memisahkan per tipe (quotes → texts → docs → images) sehingga
+ * agent melihat urutan pesan yang teracak & pairing quote↔teks-balasannya hilang
+ * → balasan Nisa tidak mengikuti urutan obrolan.
+ */
+interface UserBubblePart {
+  kind: 'text' | 'image' | 'document' | 'quote';
+  /** Konten utama: teks / deskripsi foto / isi dokumen / konteks quote */
+  content: string;
+  /** Caption (foto/dokumen) atau teks balasan (pesan quote) — bisa kosong */
+  text: string;
+  /** Konteks quote bila user me-reply (menyatu dengan part ini) */
+  quoteContext: string;
+}
 import pino from 'pino';
 import { Boom } from '@hapi/boom';
 import fs from 'fs';
@@ -113,10 +129,7 @@ export class WhatsAppBot {
   private pendingBubbles = new Map<
     string,
     {
-      texts: string[];
-      imageContexts: string[];
-      documentContexts: string[];
-      quoteContexts: string[];
+      parts: UserBubblePart[];
       messageRefs: MessageRef[];
       replyJid: string;
       timer: NodeJS.Timeout;
@@ -960,14 +973,28 @@ export class WhatsAppBot {
     const imageContext = payload.imageContext?.trim() || '';
     const documentContext = payload.documentContext?.trim() || '';
     const quoteContext = payload.quoteContext?.trim() || '';
+
+    // Satu pesan = satu part KRONOLOGIS. Media diutamakan sebagai kind-nya
+    // (caption menempel di part), konteks quote menempel sebagai field —
+    // urutan & pairing pesan terjaga sampai ke agent.
+    const part: UserBubblePart = {
+      kind: imageContext
+        ? 'image'
+        : documentContext
+          ? 'document'
+          : quoteContext
+            ? 'quote'
+            : 'text',
+      content: imageContext || documentContext || quoteContext || text,
+      text,
+      quoteContext,
+    };
+
     const existing = this.pendingBubbles.get(userId);
 
     if (existing) {
       clearTimeout(existing.timer);
-      if (text) existing.texts.push(text);
-      if (imageContext) existing.imageContexts.push(imageContext);
-      if (documentContext) existing.documentContexts.push(documentContext);
-      if (quoteContext) existing.quoteContexts.push(quoteContext);
+      existing.parts.push(part);
       if (payload.messageRef) existing.messageRefs.push(payload.messageRef);
       existing.replyJid = replyJid;
       existing.lastAt = Date.now();
@@ -976,8 +1003,9 @@ export class WhatsAppBot {
           console.error('flushUserBubbles error:', err)
         );
       }, waitMs);
+      const counts = this.countParts(existing.parts);
       console.log(
-        `⏳ Bubble buffered (text=${existing.texts.length}, img=${existing.imageContexts.length}, doc=${existing.documentContexts.length}, quote=${existing.quoteContexts.length}) from ${userId}; wait ${env.userBubbleDebounceSec}s`
+        `⏳ Bubble buffered (text=${counts.text}, img=${counts.image}, doc=${counts.document}, quote=${counts.quote}) from ${userId}; wait ${env.userBubbleDebounceSec}s`
       );
       return;
     }
@@ -989,10 +1017,7 @@ export class WhatsAppBot {
     }, waitMs);
 
     this.pendingBubbles.set(userId, {
-      texts: text ? [text] : [],
-      imageContexts: imageContext ? [imageContext] : [],
-      documentContexts: documentContext ? [documentContext] : [],
-      quoteContexts: quoteContext ? [quoteContext] : [],
+      parts: [part],
       messageRefs: payload.messageRef ? [payload.messageRef] : [],
       replyJid,
       timer,
@@ -1006,51 +1031,78 @@ export class WhatsAppBot {
     this.socket?.sendPresenceUpdate('available', replyJid).catch(() => undefined);
   }
 
-  private mergeBubblePayload(pending: {
-    texts: string[];
-    imageContexts: string[];
-    documentContexts: string[];
-    quoteContexts: string[];
-  }): string {
-    const textPart = pending.texts.map((t) => t.trim()).filter(Boolean).join('\n');
-    const imageParts = pending.imageContexts.map((d) => d.trim()).filter(Boolean);
-    const docParts = pending.documentContexts.map((d) => d.trim()).filter(Boolean);
-    const quoteParts = pending.quoteContexts.map((q) => q.trim()).filter(Boolean);
+  private countParts(parts: UserBubblePart[]): {
+    text: number;
+    image: number;
+    document: number;
+    quote: number;
+  } {
+    return {
+      text: parts.filter((p) => p.kind === 'text').length,
+      image: parts.filter((p) => p.kind === 'image').length,
+      document: parts.filter((p) => p.kind === 'document').length,
+      quote: parts.filter((p) => p.kind === 'quote').length,
+    };
+  }
+
+  /**
+   * Susun payload agent secara KRONOLOGIS (urutan kedatangan pesan):
+   * quote menempel dengan teks balasannya, foto/dokumen menempel dengan
+   * caption-nya. Instruksi tipe (foto/dokumen/quote) diringkas di akhir.
+   */
+  private mergeBubblePayload(parts: UserBubblePart[]): string {
+    const totalImages = parts.filter((p) => p.kind === 'image').length;
+    const totalDocs = parts.filter((p) => p.kind === 'document').length;
+    let imageNo = 0;
+    let docNo = 0;
+    let quoteCount = 0;
 
     const blocks: string[] = [];
-
-    if (quoteParts.length) {
-      blocks.push(
-        quoteParts.join('\n\n') +
-          '\n\n(User me-reply dengan quote — pesan yang di-quote di atas adalah konteks utama balasan ini. Balas dengan merujuk pesan yang di-quote, seolah topik itu aktif kembali.)'
-      );
+    for (const part of parts) {
+      switch (part.kind) {
+        case 'text':
+          if (part.content.trim()) blocks.push(part.content.trim());
+          break;
+        case 'quote': {
+          quoteCount++;
+          const block = [part.quoteContext.trim(), part.text.trim()]
+            .filter(Boolean)
+            .join('\n');
+          if (block) blocks.push(block);
+          break;
+        }
+        case 'image': {
+          imageNo++;
+          const n = totalImages > 1 ? ` ${imageNo}` : '';
+          const lines = [`[Foto${n} yang user kirim]`, part.content.trim()];
+          if (part.text.trim()) lines.push(`(caption: ${part.text.trim()})`);
+          blocks.push(lines.join('\n'));
+          break;
+        }
+        case 'document': {
+          docNo++;
+          const n = totalDocs > 1 ? ` ${docNo}` : '';
+          const lines = [`[Dokumen${n} yang user kirim]`, part.content.trim()];
+          if (part.text.trim()) lines.push(`(caption: ${part.text.trim()})`);
+          blocks.push(lines.join('\n'));
+          break;
+        }
+      }
     }
 
-    if (textPart) blocks.push(textPart);
-
-    if (docParts.length) {
-      const docBlock = docParts
-        .map((d, i) => {
-          const n = docParts.length > 1 ? ` ${i + 1}` : '';
-          return `[Dokumen${n} yang user kirim]\n${d}`;
-        })
-        .join('\n\n');
+    if (quoteCount) {
       blocks.push(
-        docBlock +
-          '\n\n(Isi dokumen di atas. Baca dan jawab berdasarkan isinya; sebut fakta pentingnya; jangan mengarang detail yang tidak ada.)'
+        '(Blok [User me-reply...] menandai user membalas dengan fitur reply WhatsApp: pesan yang di-quote adalah konteks utama, teks tepat setelah blok itu adalah balasan user ke pesan tersebut.)'
       );
     }
-
-    if (imageParts.length) {
-      const imageBlock = imageParts
-        .map((desc, i) => {
-          const n = imageParts.length > 1 ? ` ${i + 1}` : '';
-          return `[Foto${n} yang user kirim]\n${desc}`;
-        })
-        .join('\n\n');
+    if (totalDocs) {
       blocks.push(
-        imageBlock +
-          '\n\n(User mengirim foto di atas. Balas natural seperti chat WhatsApp, tanggapi isi fotonya.)'
+        '(Isi dokumen di atas. Baca dan jawab berdasarkan isinya; sebut fakta pentingnya; jangan mengarang detail yang tidak ada.)'
+      );
+    }
+    if (totalImages) {
+      blocks.push(
+        '(User mengirim foto di atas. Balas natural seperti chat WhatsApp, tanggapi isi fotonya.)'
       );
     }
 
@@ -1073,7 +1125,7 @@ export class WhatsAppBot {
       return;
     }
 
-    const merged = this.mergeBubblePayload(pending);
+    const merged = this.mergeBubblePayload(pending.parts);
     if (!merged) return;
 
     const replyJid = pending.replyJid;
@@ -1083,8 +1135,9 @@ export class WhatsAppBot {
       // Pause proactive while user is chatting
       await this.proactiveService.suppressWhileUserActive(userId, 25);
 
+      const counts = this.countParts(pending.parts);
       console.log(
-        `\n📩 ${userId} (${pending.texts.length} text, ${pending.imageContexts.length} image, ${pending.documentContexts.length} doc, ${pending.quoteContexts.length} quote merged):\n${merged.slice(0, 500)}`
+        `\n📩 ${userId} (${counts.text} text, ${counts.image} image, ${counts.document} doc, ${counts.quote} quote merged):\n${merged.slice(0, 500)}`
       );
       if (fallbackQuote) {
         console.log(

@@ -246,5 +246,38 @@ const r5 = applyPick('oke deh\n\n[quote: 3]', [ta, tb, tc], true, null);
 check('varian [quote: 3] dikenali', r5.quote === tc, true);
 check('varian [quote: 3] dihapus bersih', r5.reply, 'oke deh');
 
+console.log('\n== mergeBubblePayload (kronologis) ==');
+const merge = (parts) => Bot.prototype.mergeBubblePayload.call(fakeThis, parts);
+
+// 18. Skenario user 10:30 — quote, text, quote (kronologis)
+const parts = [
+  { kind: 'quote', content: '', text: 'hooh kopi susu', quoteContext: '[User me-reply dengan quote ke pesan Nisa (bot) sendiri yang lalu — pesan: "eh kopinya kayaknya enak sih, kopi susu ya? 😍"]' },
+  { kind: 'text', content: 'kalo americano bener bener naik aslam nya wkwkkw', text: '', quoteContext: '' },
+  { kind: 'quote', content: '', text: 'nanggung sayangg,', quoteContext: '[User me-reply dengan quote ke pesan Nisa (bot) sendiri yang lalu — pesan: "mending isi perut dikit dulu sebelumnya ya 🙏"]' },
+];
+const merged = merge(parts);
+const i1 = merged.indexOf('hooh kopi susu');
+const i2 = merged.indexOf('kalo americano');
+const i3 = merged.indexOf('nanggung sayangg');
+check('urutan kronologis terjaga (quote→text→quote)', i1 > -1 && i2 > i1 && i3 > i2, true);
+check(
+  'pairing quote↔teks balasan menyatu',
+  merged.includes('kopi susu ya? 😍"]\nhooh kopi susu'),
+  true
+);
+
+// 19. Foto dulu baru teks (urutan asli terjaga, caption foto menyatu)
+const parts2 = [
+  { kind: 'image', content: 'Tangan memegang cup kopi susu.', text: 'ngopi dulu hehehe', quoteContext: '' },
+  { kind: 'text', content: 'moga asam lambungnya aman wkwkwk', text: '', quoteContext: '' },
+];
+const m2 = merge(parts2);
+check(
+  'foto tetap urutan pertama (kronologis)',
+  m2.indexOf('[Foto yang user kirim]') < m2.indexOf('moga asam lambungnya'),
+  true
+);
+check('caption foto menyatu di blok foto', m2.includes('(caption: ngopi dulu hehehe)'), true);
+
 console.log(`\n${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
