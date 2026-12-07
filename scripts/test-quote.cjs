@@ -206,6 +206,13 @@ const chain2 = makeRef(msg2);
 chain2.quotedContext = extractQuoted(msg2);
 check('chain > question', pickQuote([q2, chain2]) === chain2, true);
 
+// 12b. Multi-quote (user meng-quote >1 pesan) → fallback TIDAK menebak;
+// pilihan diserahkan ke agent via tag [quote:M2]
+const chainB = makeRef({ key: { id: 'CB' }, message: { conversation: 'pesan ketiga' } });
+chainB.quotedContext = extractQuoted(msg2);
+check('multi-quote → tidak di-quote (agent yang memilih)', pickQuote([chain2, chainB]), null);
+check('multi-quote + pertanyaan hening → question', pickQuote([chain2, chainB, qc]).key.id, 'QC');
+
 console.log('\n== applyAgentQuotePick (tag [quote:M2]) ==');
 const applyPick = (reply, refs, shown, fallback) =>
   Bot.prototype.applyAgentQuotePick.call(fakeThis, reply, refs, shown, fallback);

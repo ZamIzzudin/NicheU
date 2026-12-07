@@ -773,9 +773,12 @@ export class WhatsAppBot {
     // Media selalu punya anchor jelas → layak di-quote.
     const media = refs.find((r) => r.kind === 'image' || r.kind === 'document');
     if (media) return media;
-    // User me-reply (meng-quote) pesan Nisa → balas sebagai reply juga.
-    const chained = refs.find((r) => r.quotedContext);
-    if (chained) return chained;
+    // User me-reply (meng-quote) pesan Nisa → balas sebagai reply juga —
+    // TAPI hanya jika user meng-quote tepat SATU pesan. Jika user meng-quote
+    // beberapa pesan sekaligus, pilihan diserahkan ke agent (tag [quote:M2]):
+    // fallback tidak boleh menebak arbitrer (dulu: selalu quote pertama).
+    const chains = refs.filter((r) => r.quotedContext);
+    if (chains.length === 1) return chains[0];
     // CATATAN: multi-bubble TIDAK lagi otomatis quote bubble pertama —
     // pemilihan semantik dilakukan agent via tag [quote:M2] (lihat quote menu
     // di processMessage); heuristik di sini hanya fallback.
@@ -1383,11 +1386,11 @@ export class WhatsAppBot {
       turnHistory.push(m as Message);
     }
     // Menu reply-quote: AGENT yang memilih pesan user mana yang di-quote
-    // (pilihan semantik — balasan menanggapi pesan itu), bukan lagi heuristik
-    // "bubble pertama". Tag [quote:M2] di-parse dari respons & dihapus
-    // sebelum terkirim ke WhatsApp.
+    // (pilihan semantik). Ditempel di AKHIR user turn — posisi paling kuat
+    // untuk atensi model. Tag [quote:M2] di-parse & dihapus sebelum terkirim.
     const quotableRefs = messageRefs.filter((r) => r.kind !== 'other');
     const quoteMenuShown = quotableRefs.length >= 2;
+    let menuNote = '';
     if (quoteMenuShown) {
       const menu = quotableRefs
         .map((r, i) => {
@@ -1397,21 +1400,20 @@ export class WhatsAppBot {
               : r.kind === 'document'
                 ? `[dokumen${r.text ? `: ${r.text.slice(0, 40)}` : ''}]`
                 : `"${(r.text || '').slice(0, 80)}"`;
-          return `[M${i + 1}] ${label}`;
+          return `M${i + 1}: ${label}`;
         })
         .join('\n');
-      turnHistory.push({
-        role: 'system',
-        content:
-          `Pesan user di giliran ini (urutan kedatangan, untuk fitur reply WhatsApp):\n${menu}\n\n` +
-          'Nisa bisa membuat balasannya tampil sebagai "reply" (meng-quote) tepat SATU pesan user di atas: sisipkan tag [quote:M2] — ganti angkanya sesuai nomor pesan yang kamu tanggapi secara langsung. Tag otomatis dihapus sebelum terkirim. Pilih pesan yang paling relevan dengan isi balasanmu, bukan selalu yang pertama. Kalau balasanmu menyampaikan keseluruhan tanpa merujuk satu pesan spesifik, jangan pakai tag. Tag bukan untuk pesan lama di luar daftar.',
-      });
+      menuNote =
+        `[Sistem — fitur reply WhatsApp. Pesan user di giliran ini:\n${menu}\n` +
+        'Kalau balasan Nisa menanggapi LANGSUNG salah satu pesan di atas, WAJIB sertakan tag [quote:M<n>] — ganti <n> dengan nomor pesan yang ditanggapi, contoh: "wkwk kepepet emang penyelamat [quote:M2]". Tag otomatis dihapus sebelum terkirim dan balasan akan tampil sebagai reply ke pesan itu di WhatsApp. Pilih pesan yang benar-benar kamu bahas, bukan asal nomor pertama. Kalau balasan menyampaikan keseluruhan tanpa fokus ke satu pesan spesifik, jangan pakai tag.]';
     }
 
     // Stamp current local time on the user turn itself (model attends strongly to latest user msg)
+    let userTurnContent = `[waktu lokal: ${clock.time} | ${clock.periodLabel} | ${clock.date} ${clock.timezone}]\n${text}`;
+    if (menuNote) userTurnContent += `\n\n${menuNote}`;
     turnHistory.push({
       role: 'user',
-      content: `[waktu lokal: ${clock.time} | ${clock.periodLabel} | ${clock.date} ${clock.timezone}]\n${text}`,
+      content: userTurnContent,
     });
 
     // botService is injected globally via tools.setContext at boot; keep userId here
