@@ -30,6 +30,8 @@ interface MessageRef {
   kind: 'text' | 'image' | 'document' | 'other';
   text?: string;
   quotedContext: string | null;
+  /** Berapa lama sejak pesan user SEBELUM ini (ms). Infinity = pesan pertama/boot. */
+  quietGapMs: number;
 }
 import pino from 'pino';
 import { Boom } from '@hapi/boom';
@@ -100,6 +102,7 @@ export class WhatsAppBot {
       kind,
       text: this.extractText(message) || undefined,
       quotedContext: null,
+      quietGapMs: Infinity,
     };
   }
 
@@ -565,9 +568,15 @@ export class WhatsAppBot {
           // Skip empty events (no text, no image, no document we could read)
           if (!text && !imageContext && !documentContext) continue;
 
+          // Gap hening SEBELUM pesan ini — dipakai kebijakan quote
+          // (pertanyaan hanya di-quote kalau datang setelah obrolan dingin).
+          const quietGapMs = this.lastUserMessageAt
+            ? Date.now() - this.lastUserMessageAt
+            : Infinity;
           this.lastUserMessageAt = Date.now();
           const messageRef = this.messageRefOf(message);
           messageRef.quotedContext = quoteContext;
+          messageRef.quietGapMs = quietGapMs;
           this.enqueueUserBubble(userId, replyJid, {
             text: text || undefined,
             imageContext: imageContext || undefined,
@@ -706,12 +715,13 @@ export class WhatsAppBot {
 
   /**
    * Pilih pesan user yang akan di-quote saat bot membalas (OUTBOUND reply-quote).
-   * Kebijakan meniru pola manusia — quote kalau ada anchor yang jelas:
-   * 1. foto/dokumen        → quote medianya ("balasan soal foto ini")
-   * 2. user me-quote pesan → quote bubble user itu (lanjut thread)
-   * 3. multi-bubble merge  → quote bubble pertama (yang memicu topik)
-   * 4. teks bertanya ('?') → quote pertanyaannya
-   * Selain itu balas polos — quote di SEMUA balasan justru terasa robotik.
+   * Kebijakan meniru pola manusia — quote HANYA kalau konteks butuh anchor:
+   * 1. foto/dokumen                    → quote medianya ("balasan soal foto ini")
+   * 2. user me-quote pesan (chain)     → quote bubble user itu (lanjut thread)
+   * 3. beberapa text bubble satu turn  → quote bubble pertama (yang memicu topik)
+   * 4. pertanyaan setelah keheningan   → quote pertanyaannya (melanjutkan topik lama;
+   *    pertanyaan di obrolan AKTIF tidak di-quote — anchor tidak dibutuhkan)
+   * Chat santai / obrolan aktif → balas polos. Quote di SEMUA balasan = robotik.
    */
   private pickQuoteTarget(refs: MessageRef[]): MessageRef | null {
     if (!refs.length) return null;
@@ -721,7 +731,11 @@ export class WhatsAppBot {
     if (chained) return chained;
     const textRefs = refs.filter((r) => r.kind === 'text' && r.text);
     if (textRefs.length > 1) return textRefs[0];
-    const question = textRefs.find((r) => r.text?.includes('?'));
+    // Pertanyaan "dingin": user balik mengajukan pertanyaan setelah lama diam.
+    const QUIET_GAP_MS = 10 * 60 * 1000; // 10 menit
+    const question = textRefs.find(
+      (r) => r.text?.includes('?') && (r.quietGapMs ?? Infinity) > QUIET_GAP_MS
+    );
     if (question) return question;
     return null;
   }

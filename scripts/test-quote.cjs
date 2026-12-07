@@ -133,9 +133,15 @@ const ta = makeRef({ key: { id: 'TA' }, message: { conversation: 'besok jadi kan
 const tb = makeRef({ key: { id: 'TB' }, message: { conversation: 'jam 9' } });
 check('multi-text → bubble pertama', pickQuote([ta, tb]).key.id, 'TA');
 
-// 10. Pertanyaan tunggal → di-quote
+// 10. Pertanyaan segar di obrolan aktif → TIDAK di-quote (anchor tak dibutuhkan)
 const q = makeRef({ key: { id: 'Q1' }, message: { conversation: 'kamu udah makan belum?' } });
-check('pertanyaan tunggal di-quote', pickQuote([q]).key.id, 'Q1');
+q.quietGapMs = 30 * 1000; // baru 30 detik sejak chat terakhir
+check('pertanyaan segar tidak di-quote', pickQuote([q]), null);
+
+// 10b. Pertanyaan setelah keheningan 30 menit → di-quote (lanjut topik lama)
+const qc = makeRef({ key: { id: 'QC' }, message: { conversation: 'besok jadi ke mall?' } });
+qc.quietGapMs = 30 * 60 * 1000;
+check('pertanyaan setelah hening di-quote', pickQuote([qc]) === qc, true);
 
 // 11. Teks polos tunggal → tidak di-quote (biar natural)
 const plain = makeRef({ key: { id: 'P1' }, message: { conversation: 'haha iya sih' } });
