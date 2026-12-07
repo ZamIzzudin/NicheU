@@ -356,22 +356,19 @@ export class WhatsAppBot {
 
       // Reply-quote WhatsApp pada bubble pertama — interaksi terasa hidup:
       // "Nisa membalas pesanmu" alih-alih bubble polos.
-      const payload: any = { text: bubble };
+      // PENTING: `quoted` adalah OPTIONS (argumen ke-3 sendMessage), BUKAN
+      // bagian content — kalau dicampur ke content, Baileys mengabaikannya
+      // diam-diam: pesan terkirim polos tanpa quote dan tanpa error.
+      // (Verifikasi: generateWAMessageFromContent hanya membaca options.quoted)
+      const sendOpts: any =
+        i === 0 && quoted ? { quoted: { key: quoted.key, message: quoted.message } } : {};
+      const sent = (await this.socket.sendMessage(jid, { text: bubble }, sendOpts)) as any;
       if (i === 0 && quoted) {
-        const quotedPayload: any = { key: quoted.key, message: quoted.message };
-        // Chat @lid: contextInfo.participant WAJIB PN (@s.whatsapp.net).
-        // Baileys 7 masih "TODO: Add support for LIDs" — participant diisi lid
-        // jid → quote TIDAK dirender di HP penerima (tampil bubble polos).
-        if (jid.endsWith('@lid')) {
-          const lid = jid.split('@')[0].replace(/:\d+$/, '');
-          const pn = this.lidToPhone.get(lid) || this.authorizedPhone.replace(/\D/g, '');
-          if (pn) {
-            quotedPayload.participant = `${pn}@s.whatsapp.net`;
-          }
-        }
-        payload.quoted = quotedPayload;
+        const ctxOut = sent?.message?.extendedTextMessage?.contextInfo;
+        console.log(
+          `📤 Outbound quote ctx: stanzaId=${ctxOut?.stanzaId} participant=${ctxOut?.participant} remoteJid=${ctxOut?.remoteJid ?? '-'} quotedMsg=${ctxOut?.quotedMessage ? Object.keys(ctxOut.quotedMessage)[0] : '❌ TIDAK ADA'}`
+        );
       }
-      await this.socket.sendMessage(jid, payload);
 
       try {
         await this.socket.sendPresenceUpdate('paused', jid);
@@ -710,6 +707,8 @@ export class WhatsAppBot {
     if (!body && label === 'pesan') return null;
 
     // Siapa pengirim pesan yang di-quote? (pesan Nisa / pesan user sendiri)
+    // Chat LID: participant berupa LID jid → resolve ke PN via lidToPhone map,
+    // lalu bandingkan dengan PN bot sendiri (socket.user.id selalu format PN).
     const participant = typeof ctx.participant === 'string' ? ctx.participant : '';
     if (participant) {
       console.log(
@@ -717,12 +716,15 @@ export class WhatsAppBot {
       );
     }
     const selfId = ((this.socket as any)?.user?.id || '') as string;
-    const norm = (jid: string) => jid.split('@')[0].split(':')[0];
     let who = 'pesan lama';
-    if (participant && selfId && norm(participant) === norm(selfId)) {
-      who = 'pesan Nisa (bot) sendiri yang lalu';
-    } else if (participant) {
-      who = 'pesan user sendiri yang lalu';
+    if (participant) {
+      const partLid = this.extractLid(participant);
+      const partPn = this.extractPhoneDigits(participant);
+      const mappedPn = partLid ? this.lidToPhone.get(partLid) : undefined;
+      const selfPn = this.extractPhoneDigits(selfId) || '';
+      const isBot =
+        !!selfPn && ((!!partPn && partPn === selfPn) || (!!mappedPn && mappedPn === selfPn));
+      who = isBot ? 'pesan Nisa (bot) sendiri yang lalu' : 'pesan user sendiri yang lalu';
     }
 
     const bodyText = body ? `"${body.trim().slice(0, 400)}"` : '(tanpa teks)';

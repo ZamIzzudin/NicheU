@@ -7,6 +7,11 @@ const Bot = require('../dist/server/integrations/whatsapp/bot.js').WhatsAppBot;
 
 const fakeThis = {
   socket: { user: { id: '6285121339045:13@s.whatsapp.net' } },
+  // Map LID→PN: lid bot → PN bot (untuk klasifikasi via LID)
+  lidToPhone: new Map([
+    ['68591382741179', '6285121339045'],
+    ['777788889999', '6289613894710'],
+  ]),
 };
 // Pasang method pendukung yang dipakai internal (hasImageMessage, extractText, dsb.)
 for (const name of [
@@ -14,6 +19,8 @@ for (const name of [
   'hasImageMessage',
   'hasDocumentMessage',
   'getDocumentMeta',
+  'extractLid',
+  'extractPhoneDigits',
 ]) {
   fakeThis[name] = Bot.prototype[name].bind(fakeThis);
 }
@@ -100,6 +107,44 @@ check('quote stiker', extractQuoted(msg4), /— stiker: \(tanpa teks\)/);
 
 // 5. Pesan polos tanpa quote
 check('pesan polos tanpa quote', extractQuoted({ message: { conversation: 'halo' } }), null);
+
+// 5b. Quote pesan BOT via LID (participant = lid bot, resolve via lidToPhone)
+const msgLid = {
+  message: {
+    extendedTextMessage: {
+      text: 'hmm oke deh',
+      contextInfo: {
+        stanzaId: 'LID1',
+        participant: '68591382741179@lid',
+        quotedMessage: { conversation: 'nanti aku kabarin ya' },
+      },
+    },
+  },
+};
+check(
+  'quote pesan bot via LID (resolve lidToPhone)',
+  extractQuoted(msgLid),
+  /quote ke pesan Nisa \(bot\) sendiri yang lalu — pesan: "nanti aku kabarin ya"/
+);
+
+// 5c. Quote pesan USER via LID (lid tak dikenal sbg bot)
+const msgUserLid = {
+  message: {
+    extendedTextMessage: {
+      text: 'oke',
+      contextInfo: {
+        stanzaId: 'LID2',
+        participant: '111222333444@lid',
+        quotedMessage: { conversation: 'besok aku off' },
+      },
+    },
+  },
+};
+check(
+  'quote pesan user via LID',
+  extractQuoted(msgUserLid),
+  /quote ke pesan user sendiri yang lalu — pesan: "besok aku off"/
+);
 
 // 6. Quote dokumen
 const msg6 = {
