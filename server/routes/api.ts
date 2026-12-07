@@ -351,13 +351,20 @@ export function createApiRouter(deps: {
         // Pencarian: ambil cukup hasil utk halaman ini; total diperkirakan via regex teks
         const fetched = await memoryService.search(uid, query, skip + pageSize);
         memories = fetched.slice(skip, skip + pageSize);
-        total = await db.memories.countDocuments({
-          userId: uid,
-          content: {
-            $regex: query.trim().split(/\s+/).slice(0, 4).join('|'),
-            $options: 'i',
-          },
-        } as any);
+        // Escape regex — query dari UI bisa berisi karakter regex ([, (, *, ...)
+        const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const terms = query
+          .trim()
+          .split(/\s+/)
+          .slice(0, 4)
+          .map((t) => escapeRegex(t))
+          .filter(Boolean);
+        total = terms.length
+          ? await db.memories.countDocuments({
+              userId: uid,
+              content: { $regex: terms.join('|'), $options: 'i' },
+            } as any)
+          : await db.memories.countDocuments({ userId: uid });
       } else {
         total = await db.memories.countDocuments({ userId: uid });
         memories = await memoryService.recent(uid, pageSize, skip);

@@ -358,7 +358,18 @@ export class WhatsAppBot {
       // "Nisa membalas pesanmu" alih-alih bubble polos.
       const payload: any = { text: bubble };
       if (i === 0 && quoted) {
-        payload.quoted = { key: quoted.key, message: quoted.message };
+        const quotedPayload: any = { key: quoted.key, message: quoted.message };
+        // Chat @lid: contextInfo.participant WAJIB PN (@s.whatsapp.net).
+        // Baileys 7 masih "TODO: Add support for LIDs" — participant diisi lid
+        // jid → quote TIDAK dirender di HP penerima (tampil bubble polos).
+        if (jid.endsWith('@lid')) {
+          const lid = jid.split('@')[0].replace(/:\d+$/, '');
+          const pn = this.lidToPhone.get(lid) || this.authorizedPhone.replace(/\D/g, '');
+          if (pn) {
+            quotedPayload.participant = `${pn}@s.whatsapp.net`;
+          }
+        }
+        payload.quoted = quotedPayload;
       }
       await this.socket.sendMessage(jid, payload);
 
@@ -700,6 +711,11 @@ export class WhatsAppBot {
 
     // Siapa pengirim pesan yang di-quote? (pesan Nisa / pesan user sendiri)
     const participant = typeof ctx.participant === 'string' ? ctx.participant : '';
+    if (participant) {
+      console.log(
+        `📎 Inbound quote participant: ${participant} (${participant.includes('@lid') ? 'lid' : 'pn'})`
+      );
+    }
     const selfId = ((this.socket as any)?.user?.id || '') as string;
     const norm = (jid: string) => jid.split('@')[0].split(':')[0];
     let who = 'pesan lama';

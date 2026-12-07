@@ -622,6 +622,12 @@ Rules:
   }
 
   async search(userId: string, query: string, limit = env.memoryRetrievalLimit): Promise<Memory[]> {
+    // Buang blok konteks struktural ([User me-reply dengan quote ...],
+    // [Foto yang user kirim], dst.) — bukan term pencarian yang berguna,
+    // dan karakter `[`/`]` meracuni regex fallback kalau tidak dibuang.
+    const cleanQuery = query.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+    query = cleanQuery || query;
+
     let queryEmbedding: number[] | undefined;
     try {
       queryEmbedding = await this.client.embed(query);
@@ -652,10 +658,17 @@ Rules:
       }
     }
 
-    // Text fallback
-    const regex = query.trim()
-      ? { $regex: query.split(/\s+/).slice(0, 4).join('|'), $options: 'i' }
-      : undefined;
+    // Text fallback — WAJIB escape regex: query dari chat user bisa berisi
+    // [ ] ( ) | * dsb. — tanpa escape, Mongo throw "invalid regex" (Location51091)
+    // dan seluruh turn chat gagal.
+    const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const terms = query
+      .trim()
+      .split(/\s+/)
+      .slice(0, 4)
+      .map((t) => escapeRegex(t))
+      .filter(Boolean);
+    const regex = terms.length ? { $regex: terms.join('|'), $options: 'i' } : undefined;
 
     const results = await this.db.memories
       .find(regex ? { userId, content: regex } : { userId })
