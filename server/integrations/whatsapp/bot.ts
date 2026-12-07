@@ -741,17 +741,47 @@ export class WhatsAppBot {
    *    pertanyaan di obrolan AKTIF tidak di-quote — anchor tidak dibutuhkan)
    * Chat santai / obrolan aktif → balas polos. Quote di SEMUA balasan = robotik.
    */
+  /**
+   * Parse tag [quote:M2] dari respons agent → pilihan quote semantik.
+   * Tag dihapus dari teks supaya tidak bocor ke chat/history WhatsApp.
+   * Pilihan di luar menu / tanpa menu → fallback heuristik.
+   */
+  private applyAgentQuotePick(
+    reply: string,
+    quotableRefs: MessageRef[],
+    quoteMenuShown: boolean,
+    fallbackQuote: MessageRef | null
+  ): { reply: string; quote: MessageRef | null } {
+    let quote = fallbackQuote;
+    const agentPick = reply.match(/\[quote:\s*M?(\d+)\]/i);
+    if (agentPick) {
+      const idx = parseInt(agentPick[1], 10) - 1;
+      if (quoteMenuShown && idx >= 0 && idx < quotableRefs.length) {
+        quote = quotableRefs[idx];
+        console.log(
+          `↪️  Agent quote pick: M${idx + 1} (${quote.kind}${quote.text ? ` "${quote.text.slice(0, 40)}"` : ''})`
+        );
+      } else {
+        console.log(`↪️  Agent quote pick M${agentPick[1]} di luar menu — pakai fallback`);
+      }
+    }
+    return { reply: reply.replace(/\[quote:\s*M?\d+\]/gi, '').trim(), quote };
+  }
+
   private pickQuoteTarget(refs: MessageRef[]): MessageRef | null {
     if (!refs.length) return null;
+    // Media selalu punya anchor jelas → layak di-quote.
     const media = refs.find((r) => r.kind === 'image' || r.kind === 'document');
     if (media) return media;
+    // User me-reply (meng-quote) pesan Nisa → balas sebagai reply juga.
     const chained = refs.find((r) => r.quotedContext);
     if (chained) return chained;
-    const textRefs = refs.filter((r) => r.kind === 'text' && r.text);
-    if (textRefs.length > 1) return textRefs[0];
+    // CATATAN: multi-bubble TIDAK lagi otomatis quote bubble pertama —
+    // pemilihan semantik dilakukan agent via tag [quote:M2] (lihat quote menu
+    // di processMessage); heuristik di sini hanya fallback.
     // Pertanyaan "dingin": user balik mengajukan pertanyaan setelah lama diam.
     const QUIET_GAP_MS = 10 * 60 * 1000; // 10 menit
-    const question = textRefs.find(
+    const question = refs.find(
       (r) => r.text?.includes('?') && (r.quietGapMs ?? Infinity) > QUIET_GAP_MS
     );
     if (question) return question;
@@ -1044,7 +1074,7 @@ export class WhatsAppBot {
     if (!merged) return;
 
     const replyJid = pending.replyJid;
-    const quoteTarget = this.pickQuoteTarget(pending.messageRefs);
+    const fallbackQuote = this.pickQuoteTarget(pending.messageRefs);
     this.processing.add(userId);
     try {
       // Pause proactive while user is chatting
@@ -1053,12 +1083,12 @@ export class WhatsAppBot {
       console.log(
         `\n📩 ${userId} (${pending.texts.length} text, ${pending.imageContexts.length} image, ${pending.documentContexts.length} doc, ${pending.quoteContexts.length} quote merged):\n${merged.slice(0, 500)}`
       );
-      if (quoteTarget) {
+      if (fallbackQuote) {
         console.log(
-          `↩️  Reply-quote target: ${quoteTarget.kind}${quoteTarget.text ? ` "${quoteTarget.text.slice(0, 60)}"` : ''}`
+          `↩️  Reply-quote fallback: ${fallbackQuote.kind}${fallbackQuote.text ? ` "${fallbackQuote.text.slice(0, 60)}"` : ''}`
         );
       }
-      await this.processMessage(replyJid, userId, merged, quoteTarget);
+      await this.processMessage(replyJid, userId, merged, pending.messageRefs, fallbackQuote);
     } catch (error) {
       console.error('Process message error:', error);
       try {
@@ -1197,7 +1227,8 @@ export class WhatsAppBot {
     from: string,
     userId: string,
     text: string,
-    quoteMessage?: MessageRef | null
+    messageRefs: MessageRef[] = [],
+    fallbackQuote: MessageRef | null = null
   ): Promise<void> {
     const onboarded = await this.personaService.isOnboarded(userId);
     if (!onboarded) {
@@ -1351,6 +1382,32 @@ export class WhatsAppBot {
     for (const m of nonSystemHistory) {
       turnHistory.push(m as Message);
     }
+    // Menu reply-quote: AGENT yang memilih pesan user mana yang di-quote
+    // (pilihan semantik — balasan menanggapi pesan itu), bukan lagi heuristik
+    // "bubble pertama". Tag [quote:M2] di-parse dari respons & dihapus
+    // sebelum terkirim ke WhatsApp.
+    const quotableRefs = messageRefs.filter((r) => r.kind !== 'other');
+    const quoteMenuShown = quotableRefs.length >= 2;
+    if (quoteMenuShown) {
+      const menu = quotableRefs
+        .map((r, i) => {
+          const label =
+            r.kind === 'image'
+              ? '[foto]'
+              : r.kind === 'document'
+                ? `[dokumen${r.text ? `: ${r.text.slice(0, 40)}` : ''}]`
+                : `"${(r.text || '').slice(0, 80)}"`;
+          return `[M${i + 1}] ${label}`;
+        })
+        .join('\n');
+      turnHistory.push({
+        role: 'system',
+        content:
+          `Pesan user di giliran ini (urutan kedatangan, untuk fitur reply WhatsApp):\n${menu}\n\n` +
+          'Nisa bisa membuat balasannya tampil sebagai "reply" (meng-quote) tepat SATU pesan user di atas: sisipkan tag [quote:M2] — ganti angkanya sesuai nomor pesan yang kamu tanggapi secara langsung. Tag otomatis dihapus sebelum terkirim. Pilih pesan yang paling relevan dengan isi balasanmu, bukan selalu yang pertama. Kalau balasanmu menyampaikan keseluruhan tanpa merujuk satu pesan spesifik, jangan pakai tag. Tag bukan untuk pesan lama di luar daftar.',
+      });
+    }
+
     // Stamp current local time on the user turn itself (model attends strongly to latest user msg)
     turnHistory.push({
       role: 'user',
@@ -1431,7 +1488,10 @@ export class WhatsAppBot {
       }
     }
 
-    await this.sendTextBubbles(from, reply, quoteMessage);
+    // Reply-quote final: pilihan agent ([quote:M2]) menang atas fallback heuristik.
+    const picked = this.applyAgentQuotePick(reply, quotableRefs, quoteMenuShown, fallbackQuote);
+    reply = picked.reply;
+    await this.sendTextBubbles(from, reply, picked.quote);
 
     // Persist only durable day chat (user/assistant). System/few-shot rebuilt each turn.
     const toSave: Message[] = [

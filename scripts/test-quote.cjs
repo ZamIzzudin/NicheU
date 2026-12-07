@@ -26,7 +26,13 @@ for (const name of [
 }
 const extractQuoted = (m) => Bot.prototype.extractQuotedContext.call(fakeThis, m);
 const pickQuote = (refs) => Bot.prototype.pickQuoteTarget.call(fakeThis, refs);
-const makeRef = (m) => Bot.prototype.messageRefOf.call(fakeThis, m);
+const makeRef = (m) => {
+  const r = Bot.prototype.messageRefOf.call(fakeThis, m);
+  // Default: chat aktif (gap 30 detik) — meniru perilaku messageRefOf asli
+  // yang selalu mengisi quietGapMs numerik. Test spesifik menimpa nilainya.
+  r.quietGapMs = 30 * 1000;
+  return r;
+};
 
 let pass = 0, fail = 0;
 function check(name, actual, expected) {
@@ -176,7 +182,9 @@ check('chain (user me-quote pesan bot)', pickQuote([chainRef]) === chainRef, tru
 // 9. Multi-text → quote pertama
 const ta = makeRef({ key: { id: 'TA' }, message: { conversation: 'besok jadi kan?' } });
 const tb = makeRef({ key: { id: 'TB' }, message: { conversation: 'jam 9' } });
-check('multi-text → bubble pertama', pickQuote([ta, tb]).key.id, 'TA');
+// 9b. Multi-text tanpa anchor (media/chain) → TIDAK di-quote otomatis;
+// pemilihan semantik kini tugas agent via tag [quote:M2]
+check('multi-text tanpa anchor → tidak di-quote (agent yang memilih)', pickQuote([ta, tb]), null);
 
 // 10. Pertanyaan segar di obrolan aktif → TIDAK di-quote (anchor tak dibutuhkan)
 const q = makeRef({ key: { id: 'Q1' }, message: { conversation: 'kamu udah makan belum?' } });
@@ -197,6 +205,39 @@ const q2 = makeRef({ key: { id: 'Q2' }, message: { conversation: 'kok bisa?' } }
 const chain2 = makeRef(msg2);
 chain2.quotedContext = extractQuoted(msg2);
 check('chain > question', pickQuote([q2, chain2]) === chain2, true);
+
+console.log('\n== applyAgentQuotePick (tag [quote:M2]) ==');
+const applyPick = (reply, refs, shown, fallback) =>
+  Bot.prototype.applyAgentQuotePick.call(fakeThis, reply, refs, shown, fallback);
+
+// 13. Agent memilih M2 → quote mengarah pesan ke-2, tag dihapus dari teks
+const r1 = applyPick(
+  'aduh meeting dadakan emang ngeselin 😭 [quote:M2]',
+  [ta, tb],
+  true,
+  null
+);
+check('agent pick M2 → ref ke-2', r1.quote === tb, true);
+check('tag dihapus dari reply', r1.reply, 'aduh meeting dadakan emang ngeselin 😭');
+
+// 14. Tanpa tag → fallback heuristik tetap dipakai
+const r2 = applyPick('siap, aku doain ya', [ta, tb], true, ta);
+check('tanpa tag → fallback', r2.quote === ta, true);
+
+// 15. Tag di luar menu (M9) → fallback + tag tetap dihapus
+const r3 = applyPick('oke [quote:M9]', [ta, tb], true, null);
+check('tag invalid → fallback', r3.quote, null);
+check('tag invalid tetap dihapus', r3.reply, 'oke');
+
+// 16. Tag tanpa menu ditampilkan → fallback (hindari pick ngawur)
+const r4 = applyPick('oke [quote:M1]', [ta], false, tb);
+check('tag tanpa menu → fallback', r4.quote === tb, true);
+
+// 17. Varian format [quote: M3] & [quote:3] juga dikenali
+const tc = makeRef({ key: { id: 'TC' }, message: { conversation: 'ketiga' } });
+const r5 = applyPick('oke deh\n\n[quote: 3]', [ta, tb, tc], true, null);
+check('varian [quote: 3] dikenali', r5.quote === tc, true);
+check('varian [quote: 3] dihapus bersih', r5.reply, 'oke deh');
 
 console.log(`\n${pass} pass, ${fail} fail`);
 process.exit(fail ? 1 : 0);
