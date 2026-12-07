@@ -22,6 +22,15 @@ const { SocksProxyAgent } = require('socks-proxy-agent') as {
  * baileys-version baked @whiskeysockets/baileys terbaru saat release.
  */
 const RECENT_WA_VERSION: [number, number, number] = [2, 3000, 1056491763];
+
+/** Reference pesan WA masuk — dipakai untuk quote-reply outbound (bot ↔ user). */
+interface MessageRef {
+  key: any;
+  message: any;
+  kind: 'text' | 'image' | 'document' | 'other';
+  text?: string;
+  quotedContext: string | null;
+}
 import pino from 'pino';
 import { Boom } from '@hapi/boom';
 import fs from 'fs';
@@ -73,6 +82,28 @@ export class WhatsAppBot {
   private phoneToLid = new Map<string, string>();
 
   /**
+   * Reference to an incoming WA message — dipakai untuk quote-reply outbound
+   * (bot membalas dengan "reply-to" bubble WhatsApp).
+   */
+  private messageRefOf(message: any): MessageRef {
+    const content = message.message || {};
+    const kind = this.hasImageMessage(message)
+      ? 'image'
+      : this.hasDocumentMessage(message)
+        ? 'document'
+        : this.extractText(message)
+          ? 'text'
+          : 'other';
+    return {
+      key: message.key,
+      message: content,
+      kind,
+      text: this.extractText(message) || undefined,
+      quotedContext: null,
+    };
+  }
+
+  /**
    * Debounce multipesan user bubbles into one agent turn.
    * Waits USER_BUBBLE_DEBOUNCE_SEC after last bubble, then merges texts + image contexts.
    */
@@ -82,6 +113,8 @@ export class WhatsAppBot {
       texts: string[];
       imageContexts: string[];
       documentContexts: string[];
+      quoteContexts: string[];
+      messageRefs: MessageRef[];
       replyJid: string;
       timer: NodeJS.Timeout;
       lastAt: number;
@@ -291,7 +324,11 @@ export class WhatsAppBot {
     await new Promise((resolve) => setTimeout(resolve, ms));
   }
 
-  private async sendTextBubbles(jid: string, text: string): Promise<void> {
+  private async sendTextBubbles(
+    jid: string,
+    text: string,
+    quoted?: MessageRef | null
+  ): Promise<void> {
     if (!this.socket) throw new Error('WhatsApp socket not ready');
     // Filter emoji non-manusia (🍕🐟🎯 dsb) — deterministic, semua jalur kirim
     // (balasan chat, proaktif, reminder, notifikasi bot) lewat sini.
@@ -314,7 +351,13 @@ export class WhatsAppBot {
         await this.sleep(Math.min(700, this.bubbleDelayMs(bubble, i)));
       }
 
-      await this.socket.sendMessage(jid, { text: bubble });
+      // Reply-quote WhatsApp pada bubble pertama — interaksi terasa hidup:
+      // "Nisa membalas pesanmu" alih-alih bubble polos.
+      const payload: any = { text: bubble };
+      if (i === 0 && quoted) {
+        payload.quoted = { key: quoted.key, message: quoted.message };
+      }
+      await this.socket.sendMessage(jid, payload);
 
       try {
         await this.socket.sendPresenceUpdate('paused', jid);
@@ -517,15 +560,20 @@ export class WhatsAppBot {
           const text = this.extractText(message);
           const imageContext = await this.extractImageContext(message);
           const documentContext = await this.extractDocumentContext(message);
+          const quoteContext = this.extractQuotedContext(message);
 
           // Skip empty events (no text, no image, no document we could read)
           if (!text && !imageContext && !documentContext) continue;
 
           this.lastUserMessageAt = Date.now();
+          const messageRef = this.messageRefOf(message);
+          messageRef.quotedContext = quoteContext;
           this.enqueueUserBubble(userId, replyJid, {
             text: text || undefined,
             imageContext: imageContext || undefined,
             documentContext: documentContext || undefined,
+            quoteContext: quoteContext || undefined,
+            messageRef,
           });
         }
       });
@@ -603,6 +651,79 @@ export class WhatsAppBot {
     if (typeof text !== 'string') return null;
     const trimmed = text.trim();
     return trimmed || null;
+  }
+
+  /**
+   * Konteks quote INBOUND: user me-reply (meng-quote) pesan lama via tombol reply.
+   * Baileys: extendedTextMessage.contextInfo { stanzaId, participant, quotedMessage }.
+   * Hasil: blok teks untuk agent — isi pesan yang di-quote + siapa pengirimnya,
+   * supaya model paham balasan user MEREFERENSIKAN pesan itu.
+   */
+  private extractQuotedContext(message: any): string | null {
+    const ctx =
+      message.message?.extendedTextMessage?.contextInfo ||
+      message.message?.ephemeralMessage?.message?.extendedTextMessage?.contextInfo ||
+      null;
+    const quoted = ctx?.quotedMessage;
+    if (!quoted) return null;
+
+    let body: string | null = null;
+    let label = 'pesan';
+    if (typeof quoted.conversation === 'string') {
+      body = quoted.conversation;
+    } else if (typeof quoted.extendedTextMessage?.text === 'string') {
+      body = quoted.extendedTextMessage.text;
+    } else if (quoted.imageMessage) {
+      body = quoted.imageMessage.caption || null;
+      label = 'foto';
+    } else if (quoted.videoMessage) {
+      body = quoted.videoMessage.caption || null;
+      label = 'video';
+    } else if (quoted.documentMessage) {
+      body = quoted.documentMessage.caption || quoted.documentMessage.fileName || null;
+      label = 'dokumen';
+    } else if (quoted.stickerMessage) {
+      label = 'stiker';
+    } else if (quoted.audioMessage) {
+      label = 'pesan suara';
+    }
+    if (!body && label === 'pesan') return null;
+
+    // Siapa pengirim pesan yang di-quote? (pesan Nisa / pesan user sendiri)
+    const participant = typeof ctx.participant === 'string' ? ctx.participant : '';
+    const selfId = ((this.socket as any)?.user?.id || '') as string;
+    const norm = (jid: string) => jid.split('@')[0].split(':')[0];
+    let who = 'pesan lama';
+    if (participant && selfId && norm(participant) === norm(selfId)) {
+      who = 'pesan Nisa (bot) sendiri yang lalu';
+    } else if (participant) {
+      who = 'pesan user sendiri yang lalu';
+    }
+
+    const bodyText = body ? `"${body.trim().slice(0, 400)}"` : '(tanpa teks)';
+    return `[User me-reply dengan quote ke ${who} — ${label}: ${bodyText}]`;
+  }
+
+  /**
+   * Pilih pesan user yang akan di-quote saat bot membalas (OUTBOUND reply-quote).
+   * Kebijakan meniru pola manusia — quote kalau ada anchor yang jelas:
+   * 1. foto/dokumen        → quote medianya ("balasan soal foto ini")
+   * 2. user me-quote pesan → quote bubble user itu (lanjut thread)
+   * 3. multi-bubble merge  → quote bubble pertama (yang memicu topik)
+   * 4. teks bertanya ('?') → quote pertanyaannya
+   * Selain itu balas polos — quote di SEMUA balasan justru terasa robotik.
+   */
+  private pickQuoteTarget(refs: MessageRef[]): MessageRef | null {
+    if (!refs.length) return null;
+    const media = refs.find((r) => r.kind === 'image' || r.kind === 'document');
+    if (media) return media;
+    const chained = refs.find((r) => r.quotedContext);
+    if (chained) return chained;
+    const textRefs = refs.filter((r) => r.kind === 'text' && r.text);
+    if (textRefs.length > 1) return textRefs[0];
+    const question = textRefs.find((r) => r.text?.includes('?'));
+    if (question) return question;
+    return null;
   }
 
   private hasImageMessage(message: any): boolean {
@@ -761,12 +882,19 @@ export class WhatsAppBot {
   private enqueueUserBubble(
     userId: string,
     replyJid: string,
-    payload: { text?: string; imageContext?: string; documentContext?: string }
+    payload: {
+      text?: string;
+      imageContext?: string;
+      documentContext?: string;
+      quoteContext?: string;
+      messageRef?: MessageRef;
+    }
   ) {
     const waitMs = Math.max(5, env.userBubbleDebounceSec) * 1000;
     const text = payload.text?.trim() || '';
     const imageContext = payload.imageContext?.trim() || '';
     const documentContext = payload.documentContext?.trim() || '';
+    const quoteContext = payload.quoteContext?.trim() || '';
     const existing = this.pendingBubbles.get(userId);
 
     if (existing) {
@@ -774,6 +902,8 @@ export class WhatsAppBot {
       if (text) existing.texts.push(text);
       if (imageContext) existing.imageContexts.push(imageContext);
       if (documentContext) existing.documentContexts.push(documentContext);
+      if (quoteContext) existing.quoteContexts.push(quoteContext);
+      if (payload.messageRef) existing.messageRefs.push(payload.messageRef);
       existing.replyJid = replyJid;
       existing.lastAt = Date.now();
       existing.timer = setTimeout(() => {
@@ -782,7 +912,7 @@ export class WhatsAppBot {
         );
       }, waitMs);
       console.log(
-        `⏳ Bubble buffered (text=${existing.texts.length}, img=${existing.imageContexts.length}, doc=${existing.documentContexts.length}) from ${userId}; wait ${env.userBubbleDebounceSec}s`
+        `⏳ Bubble buffered (text=${existing.texts.length}, img=${existing.imageContexts.length}, doc=${existing.documentContexts.length}, quote=${existing.quoteContexts.length}) from ${userId}; wait ${env.userBubbleDebounceSec}s`
       );
       return;
     }
@@ -797,12 +927,14 @@ export class WhatsAppBot {
       texts: text ? [text] : [],
       imageContexts: imageContext ? [imageContext] : [],
       documentContexts: documentContext ? [documentContext] : [],
+      quoteContexts: quoteContext ? [quoteContext] : [],
+      messageRefs: payload.messageRef ? [payload.messageRef] : [],
       replyJid,
       timer,
       lastAt: Date.now(),
     });
     console.log(
-      `⏳ First bubble from ${userId}${imageContext ? ' (+image)' : ''}${documentContext ? ' (+document)' : ''}; wait ${env.userBubbleDebounceSec}s for more...`
+      `⏳ First bubble from ${userId}${imageContext ? ' (+image)' : ''}${documentContext ? ' (+document)' : ''}${quoteContext ? ' (+quote)' : ''}; wait ${env.userBubbleDebounceSec}s for more...`
     );
 
     // Soft presence while waiting (best effort)
@@ -813,12 +945,22 @@ export class WhatsAppBot {
     texts: string[];
     imageContexts: string[];
     documentContexts: string[];
+    quoteContexts: string[];
   }): string {
     const textPart = pending.texts.map((t) => t.trim()).filter(Boolean).join('\n');
     const imageParts = pending.imageContexts.map((d) => d.trim()).filter(Boolean);
     const docParts = pending.documentContexts.map((d) => d.trim()).filter(Boolean);
+    const quoteParts = pending.quoteContexts.map((q) => q.trim()).filter(Boolean);
 
     const blocks: string[] = [];
+
+    if (quoteParts.length) {
+      blocks.push(
+        quoteParts.join('\n\n') +
+          '\n\n(User me-reply dengan quote — pesan yang di-quote di atas adalah konteks utama balasan ini. Balas dengan merujuk pesan yang di-quote, seolah topik itu aktif kembali.)'
+      );
+    }
+
     if (textPart) blocks.push(textPart);
 
     if (docParts.length) {
@@ -870,15 +1012,21 @@ export class WhatsAppBot {
     if (!merged) return;
 
     const replyJid = pending.replyJid;
+    const quoteTarget = this.pickQuoteTarget(pending.messageRefs);
     this.processing.add(userId);
     try {
       // Pause proactive while user is chatting
       await this.proactiveService.suppressWhileUserActive(userId, 25);
 
       console.log(
-        `\n📩 ${userId} (${pending.texts.length} text, ${pending.imageContexts.length} image, ${pending.documentContexts.length} doc merged):\n${merged.slice(0, 500)}`
+        `\n📩 ${userId} (${pending.texts.length} text, ${pending.imageContexts.length} image, ${pending.documentContexts.length} doc, ${pending.quoteContexts.length} quote merged):\n${merged.slice(0, 500)}`
       );
-      await this.processMessage(replyJid, userId, merged);
+      if (quoteTarget) {
+        console.log(
+          `↩️  Reply-quote target: ${quoteTarget.kind}${quoteTarget.text ? ` "${quoteTarget.text.slice(0, 60)}"` : ''}`
+        );
+      }
+      await this.processMessage(replyJid, userId, merged, quoteTarget);
     } catch (error) {
       console.error('Process message error:', error);
       try {
@@ -1013,7 +1161,12 @@ export class WhatsAppBot {
   }
 
 
-  private async processMessage(from: string, userId: string, text: string): Promise<void> {
+  private async processMessage(
+    from: string,
+    userId: string,
+    text: string,
+    quoteMessage?: MessageRef | null
+  ): Promise<void> {
     const onboarded = await this.personaService.isOnboarded(userId);
     if (!onboarded) {
       const existing = await this.personaService.get(userId);
@@ -1246,7 +1399,7 @@ export class WhatsAppBot {
       }
     }
 
-    await this.sendTextBubbles(from, reply);
+    await this.sendTextBubbles(from, reply, quoteMessage);
 
     // Persist only durable day chat (user/assistant). System/few-shot rebuilt each turn.
     const toSave: Message[] = [
