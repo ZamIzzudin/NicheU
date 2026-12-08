@@ -31,7 +31,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 function colorOf(n: GraphNode): string {
   if (n.category === 'friend') return CATEGORY_COLORS.friend;
   if (n.about === 'self' || n.category === 'self') return CATEGORY_COLORS.self;
-  return CATEGORY_COLORS[n.category] || '#9c8e7e';
+  return CATEGORY_COLORS[n.category] || '#c9b8a3';
 }
 
 export default function MemoryGraph() {
@@ -75,10 +75,10 @@ export default function MemoryGraph() {
           )
           .nodeColor((n: any) => colorOf(n))
           .nodeVal((n: any) => Math.max(1, n.importance / 2))
-          .linkColor(() => 'rgba(140, 120, 100, 0.35)')
+          .linkColor(() => 'rgba(232, 213, 184, 0.30)')
           .linkOpacity(0.5)
           .linkWidth((l: any) => Math.max(0.5, (l.weight || 0.2) * 2))
-          .backgroundColor('rgba(0,0,0,0)')
+          .backgroundColor('#241a12')
           .width(el.clientWidth)
           .height(520);
 
@@ -124,7 +124,7 @@ export default function MemoryGraph() {
       ) : (
         <div
           ref={containerRef}
-          style={{ width: '100%', height: 520, borderRadius: 12, background: 'rgba(245,240,232,0.6)' }}
+          style={{ width: '100%', height: 520, borderRadius: 12, background: '#241a12' }}
         />
       )}
     </div>
