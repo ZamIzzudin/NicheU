@@ -243,7 +243,7 @@ export default function NisaCalendar() {
                   <button
                     key={c.date}
                     onClick={() => c.date && setSelected(c.date)}
-                    className={`min-h-[84px] rounded-lg border p-1.5 text-left transition ${
+                    className={`flex min-h-[56px] flex-col justify-center rounded-lg border p-1.5 text-left transition ${
                       isSel
                         ? 'border-coral bg-coral-pale/50'
                         : hasData
@@ -257,38 +257,6 @@ export default function NisaCalendar() {
                       </span>
                       {mood ? <span className="text-sm">{mood.emoji}</span> : null}
                     </div>
-                    <div className="mt-1 space-y-0.5">
-                      {occs.slice(0, 2).map((o, oi) => (
-                        <div
-                          key={oi}
-                          className={`truncate rounded px-1 text-[10px] font-semibold ${
-                            o.tentative
-                              ? 'bg-cream-deep text-ink-soft'
-                              : 'bg-lavender-pale text-lavender-ink'
-                          }`}
-                          title={`${o.title}${o.tentative ? ' (belum pasti)' : ''}`}
-                        >
-                          <CatIcon category={o.category} />{o.title}
-                        </div>
-                      ))}
-                      {sched
-                        ? sched.activities.slice(0, occs.length > 0 ? 1 : 3).map((a) => (
-                            <div
-                              key={a.id}
-                              className={`truncate rounded px-1 text-[10px] ${
-                                a.status === 'done' ? 'text-ink-soft/60 line-through' : 'text-ink-soft'
-                              }`}
-                            >
-                              {hhmm(a.startAt)} {a.title}
-                            </div>
-                          ))
-                        : null}
-                      {sched && sched.activities.length > (occs.length > 0 ? 1 : 3) ? (
-                        <div className="px-1 text-[10px] text-ink-soft/60">
-                          +{sched.activities.length - (occs.length > 0 ? 1 : 3)} lagi
-                        </div>
-                      ) : null}
-                    </div>
                   </button>
                 );
               })}
@@ -297,17 +265,15 @@ export default function NisaCalendar() {
             {loading ? <div className="mt-3 text-xs text-ink-soft">Memuat…</div> : null}
 
             <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-ink-soft">
-              <span className="pill-tag bg-lavender-pale text-lavender-ink">agenda terkunci</span>
-              <span className="pill-tag bg-cream-deep">belum pasti</span>
               <span className="pill-tag bg-mustard-pale text-mustard-ink">cincin = hari ini</span>
-              <span>emoji = mood hari itu</span>
+              <span>emoji = mood · latar krem = ada jadwal · klik utk detail</span>
             </div>
           </div>
         </div>
 
         {/* ============ SIDEBAR: AGENDA MENDATANG ============ */}
-        <div className="card p-5">
-          <div className="mb-3 flex items-center justify-between">
+        <div className="card flex flex-col p-5">
+          <div className="mb-3 flex shrink-0 items-center justify-between">
             <h3 className="font-display text-lg font-bold text-brown">Kehidupan Nisa</h3>
             {selfState ? (
               <span className="pill-tag bg-sage-pale text-sage-deep" title="Kuota cuti kerja tahun ini">
@@ -315,7 +281,7 @@ export default function NisaCalendar() {
               </span>
             ) : null}
           </div>
-          <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+          <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-1">
             {upcoming.length === 0 ? (
               <div className="text-sm text-ink-soft">Belum ada agenda mendatang.</div>
             ) : (
