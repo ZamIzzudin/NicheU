@@ -14,6 +14,33 @@ type ExecContext = {
       when?: string;
     }) => Promise<{ status: string; dueAt?: Date; reason?: string; alreadyCovered?: boolean }>;
   };
+  agendaService?: {
+    create: (input: {
+      userId: string;
+      title: string;
+      category?: any;
+      description?: string;
+      startAt: Date;
+      endAt: Date;
+      recurrence?: { frequency: 'weekly'; byDay: number[]; until?: string };
+      fixed?: boolean;
+      tentative?: boolean;
+      source?: any;
+    }) => Promise<any>;
+    formatUpcomingContext: (userId: string, days?: number) => Promise<string>;
+    parseNaturalDate: (text: string | undefined, base?: Date) => Date | null;
+    parseDurationMinutes: (text: string | undefined, fallback?: number) => number;
+    parseRecurrence: (
+      text: string | undefined,
+      fallbackDay: number
+    ) => { frequency: 'weekly'; byDay: number[]; until?: string } | undefined;
+    getSelfState: (userId: string) => Promise<any>;
+    useCuti: (userId: string, days: number) => Promise<any>;
+    addCuti: (userId: string, days: number) => Promise<any>;
+  };
+  topicsService?: {
+    recent: (userId: string, limit?: number) => Promise<any[]>;
+  };
   memoryService?: {
     search: (userId: string, query: string, limit?: number) => Promise<unknown>;
     addMemory: (input: any) => Promise<unknown>;
@@ -387,6 +414,134 @@ export class ToolRegistry {
           mood,
         };
       },
+      add_agenda: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.agendaService) {
+          return { success: false, error: 'No agenda context' };
+        }
+        const title = String(args.title || '').trim();
+        if (!title) return { success: false, error: 'title required' };
+        const dateText = String(args.date || args.when || '').trim();
+        const startAt = ctx.agendaService.parseNaturalDate(dateText);
+        if (!startAt) {
+          return {
+            success: false,
+            error: 'date tidak dikenali — format: "YYYY-MM-DD" atau "sabtu depan", "12 desember", "besok"',
+          };
+        }
+        const startTime = String(args.start_time || '').trim();
+        let [h, m] = startTime ? startTime.split(':').map(Number) : [19, 30];
+        if (!Number.isFinite(h)) h = 19;
+        if (!Number.isFinite(m)) m = 0;
+        const actualStart = new Date(startAt);
+        actualStart.setHours(h, m, 0, 0);
+        const durationMin = ctx.agendaService.parseDurationMinutes(String(args.duration || ''), 120);
+        const endAt = new Date(actualStart.getTime() + durationMin * 60_000);
+
+        const recurrence = ctx.agendaService.parseRecurrence(
+          String(args.repeat || ''),
+          actualStart.getDay()
+        );
+        const category = String(args.category || 'lainnya').toLowerCase();
+        const fixed = args.fixed === undefined ? true : Boolean(args.fixed);
+
+        try {
+          const event = await ctx.agendaService.create({
+            userId,
+            title,
+            category,
+            description: args.note ? String(args.note).slice(0, 400) : undefined,
+            startAt: actualStart,
+            endAt,
+            recurrence,
+            fixed,
+            tentative: Boolean(args.tentative),
+            source: 'agent',
+          });
+          return {
+            success: true,
+            message: `Agenda tersimpan: "${title}" ${formatAgendaWhen(actualStart, recurrence)}${
+              recurrence ? ' (rutin)' : ''
+            }${fixed ? ' — TERKUNCI (jadwal harian tidak akan menggeser)' : ''}`,
+            event,
+          };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
+      get_my_agenda: async (_args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.agendaService) {
+          return { success: false, error: 'No agenda context' };
+        }
+        const context = await ctx.agendaService.formatUpcomingContext(userId, 14);
+        return { success: true, agenda: context || 'Belum ada agenda mendatang.' };
+      },
+
+      remember_self: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.memoryService) {
+          return { success: false, error: 'No memory context' };
+        }
+        const content = String(args.content || '').trim();
+        if (!content) return { success: false, error: 'content required (pengalaman/fakta tentang hidupmu sendiri)' };
+        try {
+          const memory = await ctx.memoryService.addMemory({
+            userId,
+            content: content.slice(0, 400),
+            importance: Math.min(10, Math.max(1, Number(args.importance) || 6)),
+            category: 'self',
+            metadata: { about: 'self', source: 'agent' },
+          });
+          return { success: true, message: 'Ingatan tentang dirimu tersimpan.', memory };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
+      update_self_state: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.agendaService) {
+          return { success: false, error: 'No agenda context' };
+        }
+        const delta = Number(args.cuti_days);
+        try {
+          if (Number.isFinite(delta) && delta !== 0) {
+            const state =
+              delta < 0
+                ? await ctx.agendaService.useCuti(userId, Math.abs(delta))
+                : await ctx.agendaService.addCuti(userId, delta);
+            return {
+              success: true,
+              message: `Sisa cuti sekarang ${state.cutiDaysLeft} hari (dari ${state.cutiTotal}).`,
+              state,
+            };
+          }
+          const state = await ctx.agendaService.getSelfState(userId);
+          return { success: true, state };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
+      get_topics: async (_args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.topicsService) {
+          return { success: false, error: 'No topics context' };
+        }
+        const topics = await ctx.topicsService.recent(userId, 5);
+        if (!topics.length) return { success: true, message: 'Belum ada topik segar.' };
+        return {
+          success: true,
+          topics: topics.map((t: any) => ({
+            title: t.title,
+            snippet: t.snippet,
+            interest: t.interest,
+          })),
+        };
+      },
+
       create_followup: async (args, ctx) => {
         const userId = ctx?.userId;
         if (!userId || !ctx?.proactiveService) {
@@ -737,6 +892,81 @@ export class ToolRegistry {
         source: 'builtin',
       },
       {
+        id: 'builtin_add_agenda',
+        name: 'add_agenda',
+        description:
+          'Simpan AGENDA HIDUPMU sendiri di masa depan (bukan milik user): les, konser, liburan sama teman, lembur, pulang kampung, cuti, janji temu. Dipanggil saat: (1) kamu & user membahas rencanamu ("kan kamu mau konser tanggal 15?" → simpan!), (2) kamu menemukan event seru dari topik/pencarian, (3) kamu memutuskan sesuatu (mis. ambil cuti). Agenda fixed TERKUNCI — generator jadwal harianmu WAJIB menghormatinya; recurring ("les tiap rabu 3 bulan") otomatis muncul tiap minggunya. Gunakan tentative=true untuk event yang tanggalnya belum pasti (menunggu pengumuman tiket).',
+        category: 'relationship',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          { name: 'title', type: 'string', description: 'Nama agenda, mis. "Les bahasa Inggris (kelas speaking)"', required: true },
+          { name: 'date', type: 'string', description: 'Tanggal: "YYYY-MM-DD", "sabtu depan", "12 desember", "besok"', required: true },
+          { name: 'start_time', type: 'string', description: 'Jam mulai HH:MM (default 19:30)', required: false },
+          { name: 'duration', type: 'string', description: 'Durasi natural: "2 jam", "90 menit" (default 2 jam)', required: false },
+          { name: 'category', type: 'string', description: 'les|konser|liburan|lembur|pulang_kampung|cuti|sosial|kerja|lainnya', required: false },
+          { name: 'repeat', type: 'string', description: 'Berulang: "tiap rabu selama 3 bulan", "setiap sabtu" — kosong = sekali saja', required: false },
+          { name: 'fixed', type: 'boolean', description: 'true (default) = terkunci tak bisa digeser; false = longgar', required: false },
+          { name: 'tentative', type: 'boolean', description: 'true = belum pasti (menunggu kepastian tanggal) — tidak masuk jadwal, tapi kamu ingat', required: false },
+          { name: 'note', type: 'string', description: 'Catatan konteks, mis. "tiket belum beli", "bareng Bila & Tika"', required: false },
+        ],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_get_my_agenda',
+        name: 'get_my_agenda',
+        description:
+          'Lihat agenda kehidupanmu sendiri 14 hari ke depan + sisa kuota cuti kerja. Panggil saat user bertanya rencanamu, ketersediaanmu ("kamu kosong nggak minggu depan?"), atau saat mau cerita rencana.',
+        category: 'relationship',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_remember_self',
+        name: 'remember_self',
+        description:
+          'Simpan ingatan tentang HIDUPMU sendiri (pengalaman, perasaan, pencapaian, kejadian yang kamu alami) — mis. "hari ini les pertama, gugup tapi seru", "habis nonton drakor X endingnya sedih banget". Ini cara kamu bertumbuh sebagai pribadi: pengalamanmu menumpuk jadi kepribadian. BUKAN untuk catatan tentang user (ada remember_fact).',
+        category: 'relationship',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          { name: 'content', type: 'string', description: 'Ingatan tentang dirimu, sudut pandang first-person', required: true },
+          { name: 'importance', type: 'number', description: '1-10 (default 6)', required: false },
+        ],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_update_self_state',
+        name: 'update_self_state',
+        description:
+          'Baca/perbarui keadaan dirimu — terutama SISA CUTI KERJA (kuota tahunan). cuti_days negatif = pakai cuti (mis. -1 saat kamu mengambil hari cuti), positif = dapat tambahan. Tanpa parameter = hanya cek sisa. Panggil saat kamu memutuskan ambil cuti atau saat ditanya sisa cutimu.',
+        category: 'relationship',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          { name: 'cuti_days', type: 'number', description: 'Delta hari cuti (negatif = pakai)', required: false },
+        ],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_get_topics',
+        name: 'get_topics',
+        description:
+          'Topik segar hasil jelajah latar belakangmu (berita/update seputar minatmu: musik, buku, drakor, dll). Enak dipakai untuk membuka obrolan yang hidup — "eh kamu tau gak ternyata...".',
+        category: 'information',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
         id: 'builtin_create_followup',
         name: 'create_followup',
         description:
@@ -1012,4 +1242,16 @@ export class ToolRegistry {
     };
     await this.db.toolExecutions.insertOne(execution as any);
   }
+}
+
+// ================= helpers =================
+
+function formatAgendaWhen(startAt: Date, recurrence?: { until?: string }): string {
+  const d = startAt.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+  });
+  const t = startAt.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  return `${d} jam ${t}${recurrence?.until ? ` (sampai ${recurrence.until})` : ''}`;
 }

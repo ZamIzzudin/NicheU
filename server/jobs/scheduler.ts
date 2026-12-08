@@ -7,6 +7,8 @@ import { MoodService } from '../domain/mood/service';
 import { ConversationService } from '../domain/conversation/service';
 import { ReminderService } from '../domain/reminder/service';
 import { BotService } from '../domain/bots/service';
+import { AgendaService } from '../domain/agenda/service';
+import { TopicService } from '../domain/topics/service';
 import { formatDateInTz } from '../utils/time';
 
 export class JobScheduler {
@@ -23,7 +25,9 @@ export class JobScheduler {
     private reminderService: ReminderService,
     private botService: BotService,
     private sendMessage: (userId: string, text: string) => Promise<void>,
-    private getActiveUserId: () => string | null
+    private getActiveUserId: () => string | null,
+    private agendaService?: AgendaService,
+    private topicService?: TopicService
   ) {}
 
   start() {
@@ -55,10 +59,26 @@ export class JobScheduler {
 
       const persona = await this.personaService.get(userId);
       const mood = await this.moodService.ensureToday(userId, persona);
-      await this.scheduleService.ensureToday(userId, persona, mood.current.label);
+      const schedule = await this.scheduleService.ensureToday(userId, persona, mood.current.label);
+
+      // Mood dipengaruhi isi jadwal hari itu (padat → lelah, ada agenda
+      // seru → ceria, cuti → ringan) — sekali per hari.
+      await this.moodService.deriveFromSchedule(userId, schedule).catch(() => null);
 
       await this.scheduleService.tick(userId);
       await this.maybePreGenerateTomorrow(userId, persona);
+
+      // Agenda kehidupan Nisa: tandai yang sudah lewat selesai
+      // (cuti otomatis mengurangi kuota saat selesai).
+      if (this.agendaService) {
+        await this.agendaService.sweepCompleted(userId).catch(() => null);
+      }
+
+      // Pencarian topik latar — hanya kalau jadwalnya punya ruang napas.
+      if (this.topicService) {
+        const ran = await this.topicService.maybeRunToday(userId, persona, schedule);
+        if (ran) console.log('📰 Topic search dijalankan (jadwal lega)');
+      }
 
       if (typeof this.sendMessage === 'function') {
         // One-shot user reminders (ephemeral collection)

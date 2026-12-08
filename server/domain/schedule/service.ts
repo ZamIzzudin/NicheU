@@ -1,10 +1,13 @@
 import {
   Activity,
   DailySchedule,
+  Memory,
   MoodLabel,
   PersonaProfile,
   ProactiveMessage,
 } from '../../../shared/types';
+import { AgendaOccurrence, AgendaService } from '../agenda/service';
+import { MemoryService } from '../memory/service';
 import { Client } from '../../core/client';
 import { Database } from '../../db/mongo';
 import {
@@ -17,7 +20,12 @@ import {
 } from '../../utils/time';
 
 export class ScheduleService {
-  constructor(private db: Database, private client: Client) {}
+  constructor(
+    private db: Database,
+    private client: Client,
+    private agendaService?: AgendaService,
+    private memoryService?: MemoryService
+  ) {}
 
   async getToday(userId: string, date = formatDateInTz()): Promise<DailySchedule | null> {
     return this.db.schedules.findOne({ userId, date });
@@ -40,6 +48,69 @@ export class ScheduleService {
     persona?: PersonaProfile | null,
     moodLabel?: MoodLabel
   ): Promise<DailySchedule> {
+    // === Grounding kehidupan Nisa: bio, memori diri, agenda terkunci, cuti ===
+    const selfProfile = persona?.selfProfile;
+    const agenda: AgendaOccurrence[] = this.agendaService
+      ? await this.agendaService.forDate(userId, date).catch(() => [])
+      : [];
+    const confirmed = agenda.filter((a) => !a.tentative);
+    const tentative = agenda.filter((a) => a.tentative);
+    const selfState = this.agendaService
+      ? await this.agendaService.getSelfState(userId).catch(() => null)
+      : null;
+    const selfMemories: Memory[] = this.db
+      ? await this.db.memories
+          .find({ userId, category: 'self' })
+          .sort({ createdAt: -1 })
+          .limit(6)
+          .toArray()
+          .catch(() => [])
+      : [];
+
+    const isCutiDay = confirmed.some((a) => a.category === 'cuti');
+    const isHoliday = confirmed.some(
+      (a) => a.category === 'pulang_kampung' || a.category === 'liburan'
+    );
+
+    const agendaBlock = confirmed.length
+      ? `\nAGENDA TERKUNCI HARI INI (WAJIB ada di jadwal PERSIS di jam ini, jangan diubah/digeser/digabung — ini komitmen nyata, mis. les/konser/cuti/pulang kampung):\n${confirmed
+          .map(
+            (a) =>
+              `- ${pad2(new Date(a.startAt).getHours())}:${pad2(new Date(a.startAt).getMinutes())}-${pad2(
+                new Date(a.endAt).getHours()
+              )}:${pad2(new Date(a.endAt).getMinutes())} ${a.title}${
+                a.recurring ? ' (rutin)' : ''
+              }${a.description ? ` — ${a.description}` : ''}`
+          )
+          .join('\n')}`
+      : '';
+    const tentativeBlock = tentative.length
+      ? `\nAgenda belum pasti hari ini (jangan masukkan ke jadwal, hanya bisa dibicarakan): ${tentative
+          .map((a) => a.title)
+          .join(', ')}`
+      : '';
+
+    const bioBlock = selfProfile?.bio
+      ? `\nIdentitas & latar hidupmu (jadwal HARUS lahir dari sini — kegiatan, teman, selera, agama, kota):\n${selfProfile.bio}`
+      : '';
+    const interestsBlock = selfProfile?.interests?.length
+      ? `\nMinatmu: ${selfProfile.interests.join('; ')}`
+      : '';
+    const goalsBlock = selfProfile?.longTermGoals?.length
+      ? `\nTarget/rencana hidupmu: ${selfProfile.longTermGoals.join('; ')}`
+      : '';
+    const selfMemBlock = selfMemories.length
+      ? `\nPengalaman hidupmu yang masih segar di ingatan:\n${selfMemories
+          .map((m) => `- ${m.content}`)
+          .join('\n')}`
+      : '';
+    const cutiBlock =
+      selfState && isCutiDay
+        ? `\nHARI INI KAMU CUTI KERJA (sisa kuota ${selfState.cutiDaysLeft} hari) — tidak ada kerja/kantor/commute. Isi hari cuti: istirahat, urusan pribadi, atau agenda cuti yang tertera.`
+        : selfState
+          ? `\nSisa kuota cuti kerja tahun ini: ${selfState.cutiDaysLeft} hari.`
+          : '';
+
     const system = `Generate a realistic fictional daily schedule for a partner character.
 Return ONLY JSON:
 {
@@ -57,13 +128,12 @@ Return ONLY JSON:
 }
 Rules:
 - 7 to 11 activities between 06:30 and 22:30 local time.
-- SELALU sertakan aktivitas commute: "Berangkat kerja" (perjalanan ke kantor, ~30-45 menit) dan "Pulang kerja" / "Pulang dari kantor" (perjalanan pulang). Jam kerja inti kira-kira 09:00-17:00 tapi boleh bervariasi realistis (kadang mulai 08:30, kadang lembur sampai 18:00).
-- Kehidupan HARUS terasa kompleks seperti manusia nyata: campur kerja, commute, makan, hobi (musik/nonton/baca/olahraga), urusan rumah, sosial (nongkrong/teman/keluarga, kadang agenda spesifik seperti les, konser, janji temu), istirahat.
+${isCutiDay || isHoliday ? '- HARI INI BUKAN HARI KERJA NORMAL: sesuaikan total (tidak ada kerja/commune kantor).\n' : '- SELALU sertakan aktivitas commute: "Berangkat kerja" (perjalanan ke kantor, ~30-45 menit) dan "Pulang kerja" / "Pulang dari kantor" (perjalanan pulang). Jam kerja inti kira-kira 09:00-17:00 tapi boleh bervariasi realistis (kadang mulai 08:30, kadang lembur sampai 18:00).\n'}- Kehidupan HARUS terasa kompleks seperti manusia nyata: campur kerja, commute, makan, hobi, urusan rumah, sosial (nongkrong/teman/keluarga, kadang agenda spesifik seperti les, konser, janji temu), istirahat.
 - Setiap hari VARIATIF: jangan template sama. Kadang hari padat meeting, kadang santai; kadang ada acara malam dengan teman, kadang cuma rebahan.
 - "flexible": true = agenda bisa digeser/dilewat (jalan-jalan, nongkrong, olahraga ringan, waktu santai); false = penting & sulit dilewat (meeting kerja, deadline, ujian/les, janji penting dengan orang lain). Roughly 30-50% flexible.
 - No overlapping times; chronological.
 - Language Indonesian for titles/descriptions.
-- Fit persona and mood if provided (e.g. sedih => softer day, lebih rest; semangat => lebih aktif).`;
+- Fit persona, mood, dan IDENTITAS hidupmu di bawah (bio/minat/pengalaman) — bukan jadwal generik.`;
 
     const userPrompt = `Date: ${date}
 Timezone: ${getTimeZone()}
@@ -73,7 +143,7 @@ Persona: ${persona ? JSON.stringify({
       role: persona.role,
       traits: persona.traits,
       speechStyle: persona.speechStyle,
-    }) : 'warm partner'}
+    }) : 'warm partner'}${bioBlock}${interestsBlock}${goalsBlock}${selfMemBlock}${agendaBlock}${tentativeBlock}${cutiBlock}
 `;
 
     let activities: Activity[] = [];
@@ -100,6 +170,10 @@ Persona: ${persona ? JSON.stringify({
     }
 
     if (!activities.length) activities = this.fallbackActivities(date);
+
+    // === Paksa agenda terkunci masuk jadwal (defensif: LLM bisa lupa) ===
+    // buang aktivitas LLM yang bentrok waktu dengan agenda fixed, lalu sisipkan.
+    activities = this.injectAgendaActivities(date, activities, confirmed);
 
     const schedule: DailySchedule = {
       userId,
@@ -285,7 +359,7 @@ Persona: ${persona ? JSON.stringify({
       .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())
       .filter((a) => {
         const title = a.title.toLowerCase();
-        return /meeting|rapat|kerja|olahraga|gym|makan|nonton|call|nongkrong|keluar|belanja/.test(
+        return /meeting|rapat|kerja|olahraga|gym|makan|nonton|call|nongkrong|keluar|belanja|les|konser|liburan|cuti|pulang|kampung|band|drum|cafe|teman/.test(
           title
         );
       })
@@ -336,6 +410,44 @@ Persona: ${persona ? JSON.stringify({
     if (future.length) await this.db.proactive.insertMany(future as any);
   }
 
+  /**
+   * Sisipkan agenda fixed ke jadwal harian — menang atas aktivitas LLM:
+   * aktivitas yang jamnya bentrok dihapus, agenda masuk persis waktunya.
+   * Ini jaminan "agenda les/konser tidak bisa diganggu".
+   */
+  private injectAgendaActivities(
+    date: string,
+    activities: Activity[],
+    confirmed: AgendaOccurrence[]
+  ): Activity[] {
+    if (!confirmed.length) return activities;
+    const agendaActs: Activity[] = confirmed.map((a) => ({
+      id: randomId('agenda'),
+      title: a.title,
+      description: a.description,
+      startAt: a.startAt,
+      endAt: a.endAt,
+      status: 'planned',
+      note: a.recurring ? 'agenda rutin — komitmen tetap' : 'agenda terjadwal — komitmen tetap',
+      flexible: false,
+      notifiedStart: false,
+      notifiedEnd: false,
+    }));
+
+    // buang aktivitas LLM yang tumpang tindih agenda fixed
+    const filtered = activities.filter((act) => {
+      const s = new Date(act.startAt).getTime();
+      const e = new Date(act.endAt).getTime();
+      return !agendaActs.some(
+        (ag) => s < new Date(ag.endAt).getTime() && e > new Date(ag.startAt).getTime()
+      );
+    });
+
+    return [...filtered, ...agendaActs].sort(
+      (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+    );
+  }
+
   private toActivity(date: string, raw: any): Activity | null {
     if (!raw?.title || !raw?.start || !raw?.end) return null;
     const startAt = zonedDateTime(date, String(raw.start));
@@ -382,4 +494,10 @@ Persona: ${persona ? JSON.stringify({
     }
     return trimmed;
   }
+}
+
+// ================= helpers =================
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
 }

@@ -1,5 +1,6 @@
 import { Collection, Db, MongoClient } from 'mongodb';
 import {
+  AgendaEvent,
   AutomationBot,
   BotRun,
   ConversationState,
@@ -9,8 +10,10 @@ import {
   PersonaProfile,
   ProactiveMessage,
   Reminder,
+  SelfState,
   Tool,
   ToolExecution,
+  TopicEntry,
   UserState,
 } from '../../shared/types';
 import { env } from '../config/env';
@@ -32,6 +35,9 @@ export class Database {
   userStates!: Collection<UserState>;
   botRuns!: Collection<BotRun>;
   meta!: Collection<{ _id: string; value: unknown; updatedAt: Date }>;
+  agendas!: Collection<AgendaEvent>;
+  selfStates!: Collection<SelfState>;
+  topics!: Collection<TopicEntry>;
 
   constructor(uri = env.mongodbUri) {
     this.client = new MongoClient(uri);
@@ -54,11 +60,18 @@ export class Database {
     this.userStates = this.db.collection<UserState>('user_states');
     this.botRuns = this.db.collection<BotRun>('bot_runs');
     this.meta = this.db.collection('meta');
+    this.agendas = this.db.collection<AgendaEvent>('agenda_events');
+    this.selfStates = this.db.collection<SelfState>('self_states');
+    this.topics = this.db.collection<TopicEntry>('topics');
 
     await Promise.all([
       this.memories.createIndex({ userId: 1, createdAt: -1 }),
       this.memories.createIndex({ userId: 1, category: 1 }),
       this.memories.createIndex({ userId: 1, content: 1 }),
+      this.agendas.createIndex({ userId: 1, startAt: 1 }),
+      this.agendas.createIndex({ userId: 1, category: 1 }),
+      this.selfStates.createIndex({ userId: 1 }, { unique: true }),
+      this.topics.createIndex({ userId: 1, createdAt: -1 }),
       this.tools.createIndex({ name: 1 }, { unique: true }),
       this.tools.createIndex({ enabled: 1 }),
       this.toolExecutions.createIndex({ toolId: 1, timestamp: -1 }),

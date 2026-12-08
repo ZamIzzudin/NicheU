@@ -6,7 +6,8 @@ export type MemoryCategory =
   | 'event'
   | 'relationship'
   | 'task'
-  | 'goal';
+  | 'goal'
+  | 'self';
 
 export type ToolCategory = 'productivity' | 'information' | 'lifestyle' | 'relationship' | 'system' | 'custom';
 
@@ -219,6 +220,89 @@ export interface PersonaProfile {
   onboarded: boolean;
   createdAt: Date;
   updatedAt: Date;
+  /** Identitas & kehidupan Nisa sendiri — bukan tentang user.
+   *  Dipakai untuk grounding jadwal harian + prompt system chat. */
+  selfProfile?: SelfProfile;
+}
+
+/** Kehidupan pribadi persona (self-model). */
+export interface SelfProfile {
+  /** Narasi inti: latar belakang, pendidikan, kerja, keluarga, agama. */
+  bio?: string;
+  /** Minat terstruktur — sumber material chat, jadwal & pencarian topik. */
+  interests?: string[];
+  /** Target/rencana jangka panjang. */
+  longTermGoals?: string[];
+}
+
+export type AgendaCategory =
+  | 'les'
+  | 'konser'
+  | 'liburan'
+  | 'lembur'
+  | 'pulang_kampung'
+  | 'cuti'
+  | 'sosial'
+  | 'kerja'
+  | 'lainnya';
+
+export type AgendaSource = 'self' | 'user' | 'agent' | 'topic-search';
+
+export interface RecurringAgendaSpec {
+  frequency: 'weekly';
+  /** 0=Minggu..6=Sabtu */
+  byDay: number[];
+  /** YYYY-MM-DD — batas akhir keberulangan (mis. les 3 bulan). */
+  until?: string;
+}
+
+/** Agenda masa depan milik NISA sendiri (bukan milik user).
+ *  Bisa one-off (konser, lembur, liburan) atau berulang (les tiap rabu
+ *  selama 3 bulan). Event fixed WAJIB dihormati generator jadwal harian. */
+export interface AgendaEvent {
+  _id?: string;
+  userId: string;
+  title: string;
+  category: AgendaCategory;
+  description?: string;
+  /** Mulai/berakhir (untuk recurring: contoh kemunculan pertama). */
+  startAt: Date;
+  endAt: Date;
+  /** Berulang — generator jadwal harian harus memunculkannya tiap occurrence. */
+  recurrence?: RecurringAgendaSpec;
+  /** true = penting, jadwal harian TIDAK boleh menimpa/menggeser. */
+  fixed: boolean;
+  /** true = belum pasti (menunggu tanggal tiket dsb) — jangan dipaksa ke jadwal,
+   *  tapi tetap diketahui Nisa & bisa dibahas. */
+  tentative?: boolean;
+  source: AgendaSource;
+  status: 'planned' | 'done' | 'cancelled';
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+/** Keadaan diri Nisa (self-state) — kuota & progres hidupnya. */
+export interface SelfState {
+  _id?: string;
+  userId: string;
+  cutiDaysLeft: number;
+  cutiTotal: number;
+  cutiYear: number;
+  notes?: Record<string, string>;
+  updatedAt: Date;
+}
+
+/** Topik segar hasil pencarian latar (chat material untuk Nisa). */
+export interface TopicEntry {
+  _id?: string;
+  userId: string;
+  interest: string;
+  title: string;
+  snippet: string;
+  url?: string;
+  usedInChatAt?: Date;
+  agendaEventId?: string;
+  createdAt: Date;
 }
 
 export interface Activity {
@@ -259,7 +343,7 @@ export type MoodLabel =
   | 'kesal'
   | 'semangat';
 
-export type MoodSource = 'generated' | 'drift' | 'manual' | 'activity' | 'conversation';
+export type MoodSource = 'generated' | 'drift' | 'manual' | 'activity' | 'conversation' | 'schedule';
 
 export interface MoodSnapshot {
   label: MoodLabel;

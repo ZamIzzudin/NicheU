@@ -13,6 +13,8 @@ import { MoodService } from './domain/mood/service';
 import { ReminderService } from './domain/reminder/service';
 import { BotService } from './domain/bots/service';
 import { UserStateService } from './domain/state/service';
+import { AgendaService } from './domain/agenda/service';
+import { TopicService } from './domain/topics/service';
 import { WhatsAppBot } from './integrations/whatsapp/bot';
 import { JobScheduler } from './jobs/scheduler';
 import { createApiRouter } from './routes/api';
@@ -40,7 +42,9 @@ async function main() {
 
   const memoryService = new MemoryService(db, client);
   const personaService = new PersonaService(db, client);
-  const scheduleService = new ScheduleService(db, client);
+  const agendaService = new AgendaService(db);
+  const topicService = new TopicService(db, client, agendaService);
+  const scheduleService = new ScheduleService(db, client, agendaService, memoryService);
   const conversationService = new ConversationService(db, client, memoryService);
   const moodService = new MoodService(db, client);
   const reminderService = new ReminderService(db, client);
@@ -54,7 +58,8 @@ async function main() {
     moodService,
     conversationService,
     memoryService,
-    userStateService
+    userStateService,
+    topicService
   );
   await proactiveService.init();
   console.log('✓ Proactive service ready\n');
@@ -79,6 +84,8 @@ async function main() {
     moodService,
     reminderService,
     botService,
+    agendaService,
+    topicsService: topicService,
   });
 
   console.log('📱 Starting WhatsApp bot...');
@@ -92,7 +99,9 @@ async function main() {
     proactiveService,
     moodService,
     reminderService,
-    userStateService
+    userStateService,
+    agendaService,
+    topicService
   );
   await whatsappBot.start();
   console.log('✓ WhatsApp bot started\n');
@@ -133,7 +142,9 @@ async function main() {
     reminderService,
     botService,
     sendOutbound,
-    () => env.authorizedPhone.replace(/\D/g, '')
+    () => env.authorizedPhone.replace(/\D/g, ''),
+    agendaService,
+    topicService
   );
   scheduler.start();
 
@@ -156,6 +167,8 @@ async function main() {
       whatsappBot,
       client,
       userStateService,
+      agendaService,
+      topicService,
     })
   );
 

@@ -14,6 +14,8 @@ import {
   MemoryCategory,
 } from '../../../shared/types';
 import WhatsAppStatus from '../components/WhatsAppStatus';
+import NisaCalendar from '../components/NisaCalendar';
+import MemoryGraph from '../components/MemoryGraph';
 
 type Tab = 'whatsapp' | 'persona' | 'mood' | 'schedule' | 'memori' | 'tools';
 
@@ -44,7 +46,7 @@ export default function Home() {
     { id: 'whatsapp', label: 'WhatsApp' },
     { id: 'persona', label: 'Persona' },
     { id: 'mood', label: 'Mood' },
-    { id: 'schedule', label: 'Jadwal' },
+    { id: 'schedule', label: 'Kalender' },
     { id: 'memori', label: 'Memori' },
     { id: 'tools', label: 'Tools' },
   ];
@@ -93,7 +95,12 @@ export default function Home() {
         {tab === 'whatsapp' && <WhatsAppStatus />}
         {tab === 'persona' && <PersonaPanel />}
         {tab === 'mood' && <MoodPanel />}
-        {tab === 'schedule' && <SchedulePanel />}
+        {tab === 'schedule' && (
+          <>
+            <NisaCalendar />
+            <SchedulePanel />
+          </>
+        )}
         {tab === 'memori' && <MemoryPanel />}
         {tab === 'tools' && <ToolsPanel />}
       </div>
@@ -461,6 +468,7 @@ const CATEGORY_LABEL: Record<MemoryCategory, string> = {
   relationship: 'Relasi',
   task: 'Tugas',
   goal: 'Tujuan',
+  self: '🧠 Diri Nisa',
 };
 
 function importancePill(importance: number): string {
@@ -471,6 +479,7 @@ function importancePill(importance: number): string {
 
 function MemoryPanel() {
   const [memories, setMemories] = useState<Memory[]>([]);
+  const [view, setView] = useState<'list' | 'graph'>('list');
   const [stats, setStats] = useState<{
     total: number;
     highImportance: number;
@@ -559,6 +568,43 @@ function MemoryPanel() {
 
   return (
     <div className="space-y-6">
+      {/* Toggle tampilan: daftar vs graf 3D */}
+      <div className="flex items-center justify-between">
+        <div className="text-xs uppercase tracking-widest text-ink-soft">
+          Peta ingatan — Nisa &amp; kamu
+        </div>
+        <div className="flex gap-2">
+          <button
+            onClick={() => setView('list')}
+            className={
+              view === 'list'
+                ? 'btn btn-secondary !px-4 !py-1.5 text-xs'
+                : 'btn !px-4 !py-1.5 text-xs !bg-cream-deep !text-ink-soft'
+            }
+          >
+            Daftar
+          </button>
+          <button
+            onClick={() => setView('graph')}
+            className={
+              view === 'graph'
+                ? 'btn btn-secondary !px-4 !py-1.5 text-xs'
+                : 'btn !px-4 !py-1.5 text-xs !bg-cream-deep !text-ink-soft'
+            }
+          >
+            🧠 Graf 3D
+          </button>
+        </div>
+      </div>
+
+      {view === 'graph' ? (
+        <Card className="!p-4">
+          <MemoryGraph />
+        </Card>
+      ) : null}
+
+      {view === 'list' && (
+      <>
       {/* Statistik */}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <StatCard tone="brown" label="Total Memori" value={stats?.total || 0} />
@@ -716,6 +762,8 @@ function MemoryPanel() {
           </select>
         </div>
       </Card>
+      </>
+      )}
     </div>
   );
 }

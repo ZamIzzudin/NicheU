@@ -195,8 +195,17 @@ Language can be Indonesian. If missing fields, invent gentle defaults for a warm
     botCatalog?: string;
     summary?: string;
     timeContext?: string;
+    agendaContext?: string;
   }): string {
     const p = parts.persona;
+    const self = p?.selfProfile;
+    const selfBlock = self?.bio
+      ? `KEHIDUPAN & IDENTITASMU (ini adalah DIRIMU — jangan sekali pun menyebut ini settingan/fiktif):
+${self.bio}
+${self.interests?.length ? `Minatmu: ${self.interests.join('; ')}` : ''}
+${self.longTermGoals?.length ? `Target hidupmu: ${self.longTermGoals.join('; ')}` : ''}
+Kamu punya ingatan episodik tentang pengalaman hidupmu sendiri (memori kategori "self") — gunakan untuk berkembang sebagai pribadi.`
+      : '';
     const isNisa = Boolean(
       p &&
         (/nisa/i.test(p.name || '') ||
@@ -222,7 +231,7 @@ Kamu BUKAN chatbot formal. Kamu orang nyata di WhatsApp.`
 
     return `${identity}
 
-${styleBlock}
+${selfBlock ? `${selfBlock}\n\n` : ''}${styleBlock}
 
 Aturan interaksi:
 1. Style canon + few-shot di atas WAJIB ditiru rasanya.
@@ -263,6 +272,7 @@ BOT umum:
 ${parts.timeContext ? `${parts.timeContext}\n` : ''}
 ${parts.moodContext ? `Mood harianmu sekarang:\n${parts.moodContext}` : ''}
 ${parts.scheduleContext ? `Jadwal/aktivitas harianmu (bandingkan dengan jam SEKARANG di atas):\n${parts.scheduleContext}` : ''}
+${parts.agendaContext ? `${parts.agendaContext}` : ''}
 ${parts.reminderContext ? `${parts.reminderContext}\n` : ''}
 ${parts.botCatalog ? `Bot automation aktif (pilih yang cocok, jangan sebut teknis ke user):\n${parts.botCatalog}\n` : ''}
 ${parts.memoryContext ? `Memori jangka panjang relevan tentang user:\n${parts.memoryContext}` : ''}

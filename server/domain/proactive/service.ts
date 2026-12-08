@@ -24,7 +24,8 @@ export class ProactiveService {
     private moodService?: MoodService,
     private conversationService?: ConversationService,
     private memoryService?: MemoryService,
-    private userStateService?: UserStateService
+    private userStateService?: UserStateService,
+    private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> }
   ) {}
 
   async init(): Promise<void> {
@@ -336,6 +337,23 @@ export class ProactiveService {
 
     const clock = buildClockContext();
 
+    // Topik segar hasil jelajah latar (dipakai kalau pas — bahan obrolan hidup)
+    let topicContext = '';
+    let freshTopicId: string | undefined;
+    if (this.topicService && ['midday_checkin', 'evening_wrap', 'commute_home', 'idle_nudge'].includes(msg.type)) {
+      try {
+        const topic = await this.topicService.freshTopic(userId);
+        if (topic) {
+          topicContext = `Topik segar yang baru kamu temukan (bahan obrolan — pakai HANYA kalau terasa natural untuk momen ini, jangan dipaksakan; sampaikan dengan rasa penasaran sendiri, boleh sangkut-pautkan dengan pengalaman/musik/buku yang kamu suka):\n- [${topic.interest}] ${topic.title} — ${topic.snippet}`;
+          freshTopicId = String(topic._id);
+          // Tandai terpakai begitu dipakai compose (hindari topok sama muncul terus)
+          await this.topicService.markUsed([freshTopicId]);
+        }
+      } catch {
+        /* optional */
+      }
+    }
+
     // ===== Konteks tambahan: percakapan hari ini + memori + pesan proaktif terkirim =====
     // Tujuan: jangan menanyakan hal yang sudah dibahas/diketahui user hari ini.
     let conversationContext = '';
@@ -455,6 +473,7 @@ ${moodContext}
 Jadwal hari ini:
 ${scheduleContext}${conversationContext ? `\n\nKonteks percakapan:\n${conversationContext}\n` : ''}
 ${memoryContext ? `\nMemori penting:\n${memoryContext}\n` : ''}
+${topicContext ? `\n${topicContext}\n` : ''}
 ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProactiveContext}\n` : ''}
 `;
 

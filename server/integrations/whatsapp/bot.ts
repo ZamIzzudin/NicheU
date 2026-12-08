@@ -66,6 +66,8 @@ import { ProactiveService } from '../../domain/proactive/service';
 import { MoodService } from '../../domain/mood/service';
 import { ReminderService } from '../../domain/reminder/service';
 import { UserStateService } from '../../domain/state/service';
+import { AgendaService } from '../../domain/agenda/service';
+import { TopicService } from '../../domain/topics/service';
 import { sanitizeEmojis } from '../../utils/emoji';
 import { env } from '../../config/env';
 import { extractDocumentText } from '../../utils/documents';
@@ -147,7 +149,9 @@ export class WhatsAppBot {
     private proactiveService: ProactiveService,
     private moodService: MoodService,
     private reminderService?: ReminderService,
-    private userStateService?: UserStateService
+    private userStateService?: UserStateService,
+    private agendaService?: AgendaService,
+    private topicsService?: TopicService
   ) {}
 
   async start(): Promise<void> {
@@ -1423,6 +1427,15 @@ export class WhatsAppBot {
       `🕒 Now ${clock.longDate} ${clock.time} (${clock.periodLabel}) tz=${clock.timezone}`
     );
 
+    // Konteks agenda kehidupan Nisa (rencana mendatang + sisa cuti) —
+    // supaya "kamu kosong nggak minggu depan?" terjawab realistis.
+    let agendaContext: string | undefined;
+    if (this.agendaService) {
+      agendaContext = await this.agendaService
+        .formatUpcomingContext(userId, 14)
+        .catch(() => undefined);
+    }
+
     const systemPrompt = this.personaService.buildSystemPrompt({
       persona,
       memoryContext,
@@ -1432,6 +1445,7 @@ export class WhatsAppBot {
       botCatalog,
       summary: day.previousDaySummary || day.daySummary,
       timeContext: clock.promptBlock,
+      agendaContext,
     });
 
     const turnHistory: Message[] = [{ role: 'system', content: systemPrompt }];
@@ -1529,6 +1543,8 @@ export class WhatsAppBot {
       moodService: this.moodService,
       reminderService: this.reminderService,
       proactiveService: this.proactiveService,
+      agendaService: this.agendaService,
+      topicsService: this.topicsService,
     });
 
     console.log(

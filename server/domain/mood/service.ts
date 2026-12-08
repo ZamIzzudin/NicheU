@@ -219,6 +219,71 @@ Persona: ${
     return this.applySnapshot(userId, day.date, next, 'activity');
   }
 
+  /**
+   * Mood harian dipengaruhi isi jadwal hari itu — dipanggil scheduler
+   * setelah jadwal di-generate. Padat kerja → lelah; agenda sosial/hobi →
+   * ceria; cuti/liburan → ringan; hari kosong → tenang. Sekali per hari
+   * (guard source 'schedule' di history).
+   */
+  async deriveFromSchedule(
+    userId: string,
+    schedule: { date: string; activities: Array<{ title: string; description?: string; flexible?: boolean; startAt: Date; endAt: Date }> }
+  ): Promise<DailyMood | null> {
+    const day = await this.ensureToday(userId);
+    if (day.history.some((h) => h.source === 'schedule' && h.at > new Date(new Date().setHours(0, 0, 0, 0)))) {
+      return day; // sudah diterapkan hari ini
+    }
+
+    let valenceDelta = 0;
+    let energyDelta = 0;
+    const drivers: string[] = [];
+
+    // 1. Densitas: total jam kegiatan non-fleksibel
+    const fixedMinutes = schedule.activities
+      .filter((a) => a.flexible === false)
+      .reduce((sum, a) => sum + (new Date(a.endAt).getTime() - new Date(a.startAt).getTime()) / 60000, 0);
+    if (fixedMinutes >= 8 * 60) {
+      valenceDelta -= 0.12;
+      energyDelta -= 0.15;
+      drivers.push('hari padat (banyak agenda penting)');
+    } else if (fixedMinutes <= 3 * 60 && schedule.activities.length <= 7) {
+      valenceDelta += 0.08;
+      drivers.push('hari relatif lega');
+    }
+
+    // 2. Aktivitas mengangkat / menekan suasana
+    const titles = schedule.activities.map((a) => `${a.title} ${a.description || ''}`).join(' ').toLowerCase();
+    if (/band|drum|musik|konser|nonton bareng|nongkrong|cafe|teman|les|jalan-jalan|liburan|cuti|pulang kampung/.test(titles)) {
+      valenceDelta += 0.18;
+      energyDelta += 0.08;
+      drivers.push('ada agenda yang disukai');
+    }
+    if (/deadline|rapat penting|presentasi|ujian|lembur|deploy|release/.test(titles)) {
+      valenceDelta -= 0.1;
+      energyDelta += 0.05;
+      drivers.push('ada tekanan/deadline');
+    }
+    if (/cuti|liburan|pulang kampung/.test(titles)) {
+      valenceDelta += 0.12;
+      drivers.push('hari bebas');
+    }
+    if (/rehat|rebahan|santai|me time/.test(titles)) {
+      energyDelta -= 0.05;
+    }
+
+    // 3. Jumlah aktivitas total
+    if (schedule.activities.length > 10) energyDelta -= 0.08;
+
+    const valence = this.clamp(day.current.valence + valenceDelta, -1, 1);
+    const energy = this.clamp(day.current.energy + energyDelta, 0, 1);
+    const label = this.labelFromAxes(valence, energy);
+    const note = drivers.length
+      ? `Mood hari ini terpengaruh jadwal: ${drivers.join(', ')} → ${label}.`
+      : `Mood hari ini mengalir dari ritme jadwal → ${label}.`;
+    const next = this.snapshotFrom(label, note, valence, energy);
+    return this.applySnapshot(userId, day.date, next, 'schedule');
+  }
+
   async history(userId: string, days = 7): Promise<DailyMood[]> {
     return this.db.moods.find({ userId }).sort({ date: -1 }).limit(days).toArray();
   }
