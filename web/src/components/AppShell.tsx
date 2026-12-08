@@ -131,7 +131,7 @@ export default function AppShell({
         <div className="border-t border-ink/10 p-2">
           <button
             onClick={toggleFold}
-            className="nav-item w-full justify-center"
+            className="nav-item"
             title={folded ? 'Bentangkan' : 'Lipat sidebar'}
             aria-label={folded ? 'Bentangkan sidebar' : 'Lipat sidebar'}
           >

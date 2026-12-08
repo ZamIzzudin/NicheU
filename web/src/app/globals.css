@@ -78,6 +78,16 @@ body {
   .mini-pill {
     @apply inline-flex items-center rounded-pill px-1.5 py-0.5 text-[10px] font-semibold;
   }
+  /* tooltip graf memori (3d-force-graph) — teks terang di atas kanvas gelap */
+  .node-label,
+  .graph-tooltip {
+    color: #f5f0e8 !important;
+    background: rgba(20, 14, 9, 0.9) !important;
+    padding: 4px 8px !important;
+    border-radius: 6px !important;
+    font-size: 11px !important;
+    line-height: 1.4 !important;
+  }
   .btn {
     @apply inline-flex cursor-pointer items-center gap-2 rounded-pill px-5 py-2.5 font-body text-sm font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50;
   }
