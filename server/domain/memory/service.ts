@@ -772,6 +772,8 @@ Rules:
       'relationship',
       'task',
       'goal',
+      'self',
+      'friend',
     ];
     return valid.includes(category as MemoryCategory) ? (category as MemoryCategory) : 'fact';
   }

@@ -19,6 +19,7 @@ interface GraphLink {
 
 const CATEGORY_COLORS: Record<string, string> = {
   self: '#8b5cf6', // ungu — ingatan tentang dirinya
+  friend: '#14b8a6', // teal — ingatan tentang teman-temannya
   preference: '#e6a23c',
   fact: '#5b8c5a',
   event: '#d97706',
@@ -28,13 +29,20 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 function colorOf(n: GraphNode): string {
+  if (n.category === 'friend') return CATEGORY_COLORS.friend;
   if (n.about === 'self' || n.category === 'self') return CATEGORY_COLORS.self;
   return CATEGORY_COLORS[n.category] || '#9c8e7e';
 }
 
 export default function MemoryGraph() {
   const containerRef = useRef<HTMLDivElement>(null);
-  const [stats, setStats] = useState<{ nodes: number; links: number; self: number; user: number } | null>(null);
+  const [stats, setStats] = useState<{
+    nodes: number;
+    links: number;
+    self: number;
+    user: number;
+    friend?: number;
+  } | null>(null);
   const [error, setError] = useState('');
   const [mounted, setMounted] = useState(false);
 
@@ -105,6 +113,9 @@ export default function MemoryGraph() {
           <span className="pill-tag bg-cream-deep">{stats.links} koneksi</span>
           <span className="pill-tag bg-[#ede9fe] text-[#5b21b6]">🧠 tentang Nisa: {stats.self}</span>
           <span className="pill-tag bg-sage-pale text-sage-deep">tentang kamu: {stats.user}</span>
+          {stats.friend ? (
+            <span className="pill-tag bg-[#ccfbf1] text-[#0f766e]">👥 teman Nisa: {stats.friend}</span>
+          ) : null}
           <span>• drag = rotasi • scroll = zoom • hover = baca memori</span>
         </div>
       )}

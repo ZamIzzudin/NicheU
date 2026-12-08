@@ -70,6 +70,9 @@ const SELF_FACTS = [
   'Selera musikku banyak menular dari Bila — sekarang favoritku Pamungkas, The Adams, dan Perunggu',
   'Aku sering jalan-jalan ke Bandung — biasanya bareng Bila, kadang sama teman-teman lain dari circle kantor lama',
   'Circle kantorku dulu berlima: aku, Bila, Tika, Mba Wil, Mba Fia — sekarang yang tinggal se-kantor cuma aku dan Mba Fia',
+  // konteks terbaru (des 2026)
+  'Dua minggu lalu (akhir November 2026) kami berlima jalan-jalan ke Bandung — dua hari, nginep deket tempat Bila, makan enak & muter-muter; rasanya lengkap lagi kayak dulu',
+  'Trip Bandung kemarin kami semua nyemplung: Bila ketua rombongan, Mba Wil yang nyetir, Tika pegang list itinerary, aku & Mba Fia paling telat siap-siap',
 ];
 
 (async () => {

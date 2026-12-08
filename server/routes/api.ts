@@ -691,7 +691,12 @@ export function createApiRouter(deps: {
         label: (mem.content || '').slice(0, 90),
         category: mem.category,
         importance: mem.importance,
-        about: mem.category === 'self' || mem.metadata?.about === 'self' ? 'self' : 'user',
+        about:
+          mem.category === 'self' ||
+          mem.category === 'friend' ||
+          mem.metadata?.about === 'self'
+            ? 'self'
+            : 'user',
         createdAt: mem.createdAt,
       }));
 
@@ -733,8 +738,9 @@ export function createApiRouter(deps: {
         stats: {
           nodes: nodes.length,
           links: links.length,
-          self: nodes.filter((n) => n.about === 'self').length,
+          self: nodes.filter((n) => n.about === 'self' && n.category !== 'friend').length,
           user: nodes.filter((n) => n.about === 'user').length,
+          friend: nodes.filter((n) => n.category === 'friend').length,
         },
       });
     } catch (error) {
