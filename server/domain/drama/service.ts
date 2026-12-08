@@ -371,6 +371,8 @@ Aturan:
         } catch {
           /* gagal simpan → bab tetap lahir sebagai event */
         }
+        // MESIN 2 — bab baru lahir → daftar target ditulis ulang
+        await this.reviseGoals(userId, doc, milestone).catch(() => null);
       }
       try {
         await this.db.meta
@@ -493,6 +495,8 @@ Aturan:
           const finaleExists = await this.db.lifeEvents.findOne({ userId, dedupKey: finaleKey });
           if (!finaleExists) {
             const { ending, support, moodAvg } = await this.endingFor(userId);
+            // MESIN 3 — ending besar → bio ditulis ulang + memori transisi
+            await this.rewriteBioForEnding(userId, ending.id, ending.finale, persona).catch(() => null);
             try {
               await this.db.meta
                 .updateOne(
@@ -1711,6 +1715,354 @@ relationshipAfter HANYA kalau beat ini sungguh mengubah hubungan mereka. backgro
     }));
 
     return { les: { sessionsDone, totalSessions: 24, nextBeat }, milestones };
+  }
+
+  // ================= MESIN EVOLUSI DIRI =================
+
+  /**
+   * MESIN 1 — Interest Drift Engine (bulanan).
+   * Minat Nisa bergeser mengikuti bukti: topik baru yang berulang di memori
+   * (≥3 bukti) jadi minat baru; minat yang tak muncul 90 hari terakhir
+   * meredup → pastInterests (bukan dihapus — bisa "nyala lagi").
+   */
+  async checkInterestDrift(userId: string, persona: PersonaProfile | null): Promise<LifeEvent | null> {
+    if (!this.client) return null;
+    const interests = persona?.selfProfile?.interests || [];
+    if (!interests.length) return null;
+
+    // guard: sekali per 30 hari
+    const metaId = `drama:interestdrift:last:${userId}`;
+    try {
+      const last = await this.db.meta.findOne({ _id: metaId } as any);
+      const lastVal = (last as any)?.value as { at?: string } | undefined;
+      if (lastVal?.at && Date.now() - new Date(lastVal.at).getTime() < 30 * 86400_000) return null;
+    } catch { /* optional */ }
+
+    // bukti: memori minat/diri 90 hari terakhir
+    const since = new Date(Date.now() - 90 * 86400_000);
+    const memories = await this.db.memories
+      .find({ userId, category: { $in: ['preference', 'self', 'fact'] as any }, createdAt: { $gte: since } })
+      .sort({ createdAt: -1 })
+      .limit(40)
+      .toArray()
+      .catch(() => [] as any[]);
+    if (memories.length < 6) return null;
+
+    const listing = memories.map((m: any, i: number) => `${i + 1}. "${String(m.content).slice(0, 130)}"`).join('\n');
+    const sys = [
+      'Kamu MESIN EVOLUSI MINAT untuk simulasi "Nisa". Tugas: bandingkan minat AKTIF-nya dengan bukti memori 90 hari terakhir, lalu usulkan pergeserannya.',
+      '',
+      'Aturan:',
+      '1. add: minat BARU dengan bukti KUAT — minimal 3 memori pendukung (sebut nomornya di "evidence"). Format minat pendek (≤60 karakter), sejenis item yang sudah ada.',
+      '2. dim: minat aktif yang sama sekali TIDAK punya bukti di daftar memori. Max 1. Pilih yang paling jauh tertinggal.',
+      '3. event: kejadian kecil sehari-hari soal pergeseran minat itu — sudut pandang Nisa, natural, bukan pengumuman. category salah satu dari (sosial|kerja|les|lainnya).',
+      '4. memory: 1 kalimat sudut pandang Nisa tentang pergeseran itu ("aku sadar..." / "belakangan aku...").',
+      '5. Jawab HANYA JSON valid:',
+      '{"add":[{"interest":"...","evidence":[1,3,7]}],"dim":["..."],"event":{"title":"...","description":"...","category":"sosial"},"memory":"..."}',
+      "Kalau belum ada yang meyakinkan: {\"add\":[],\"dim\":[],\"event\":null,\"memory\":null}",
+    ].join('\n');
+
+    try {
+      const res = await this.client.chat(
+        [
+          { role: 'system', content: sys },
+          {
+            role: 'user',
+            content:
+              `Minat AKTIF saat ini: ${interests.join(' | ')}\n` +
+              `Minat lama yang sudah meredup: ${(persona?.selfProfile?.pastInterests || []).join(' | ') || '(kosong)'}\n\n` +
+              `Bukti memori 90 hari terakhir:\n${listing}`,
+          },
+        ],
+        { temperature: 0.3 }
+      );
+      const json = (res.content || '').match(/\{[\s\S]*\}/);
+      if (!json) return null;
+      const parsed = JSON.parse(json[0]) as {
+        add?: Array<{ interest: string; evidence: number[] }>;
+        dim?: string[];
+        event?: { title: string; description: string; category?: string } | null;
+        memory?: string | null;
+      };
+
+      // ---- guards: add max 2, bukti ≥3, bukan duplikat ----
+      const adds: string[] = [];
+      for (const item of (parsed.add || []).slice(0, 2)) {
+        const interest = String(item.interest || '').trim().slice(0, 60);
+        const evidence = Array.isArray(item.evidence)
+          ? item.evidence.filter((n) => n >= 1 && n <= memories.length)
+          : [];
+        if (!interest || evidence.length < 3) continue;
+        if (interests.some((x) => x.toLowerCase() === interest.toLowerCase())) continue;
+        if (adds.some((x) => x.toLowerCase() === interest.toLowerCase())) continue;
+        adds.push(interest);
+      }
+
+      // ---- guards: dim max 1, harus anggota aktif ----
+      const dim = (parsed.dim || [])
+        .map((d) => String(d))
+        .find((d) => interests.includes(d) && !adds.includes(d));
+      const dimmed = dim ? [dim] : [];
+
+      if (!adds.length && !dimmed.length) return null;
+
+      // ---- persist: dunia berubah permanen ----
+      const newInterests = [...interests.filter((x) => !dimmed.includes(x)), ...adds].slice(0, 12);
+      const pastInterests = [...(persona!.selfProfile!.pastInterests || []), ...dimmed].slice(-8);
+      try {
+        await this.db.personas.updateOne(
+          { userId } as any,
+          {
+            $set: { 'selfProfile.interests': newInterests, 'selfProfile.pastInterests': pastInterests } as any,
+          }
+        );
+      } catch { /* persona tanpa selfProfile — skip */ }
+
+      if (parsed.memory) {
+        await this.db.memories
+          .insertOne({
+            userId,
+            content: String(parsed.memory).slice(0, 300),
+            importance: 0.7,
+            category: 'self',
+            metadata: { about: 'self', source: 'drift' },
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            accessCount: 0,
+          } as any)
+          .catch(() => null);
+      }
+
+      const ev = await this.create(userId, {
+        title: parsed.event?.title
+          ? String(parsed.event.title).slice(0, 120)
+          : 'Playlist-ku berubah semua tanpa kusadari',
+        description: parsed.event?.description
+          ? String(parsed.event.description).slice(0, 400)
+          : (
+              `${adds.length ? `Aku sadar belakangan aku sering ${adds.join(' & ')}.` : ''}` +
+              `${dimmed.length ? ` ${dimmed[0]} udah lama gak kubuka.` : ''} Tanpa sengaja, ya.`
+            ).trim(),
+        category: (['sosial', 'kerja', 'les', 'lainnya'].includes(parsed.event?.category || '')
+          ? parsed.event!.category
+          : 'sosial') as LifeEventCategory,
+        intensity: 'mild',
+        mood: { valence: 0.06, energy: 0.04 },
+        source: 'drift',
+        dedupKey: `interestdrift-${new Date().toISOString().slice(0, 7)}`,
+        expiresInDays: 6,
+        metadata: { adds, dimmed },
+      });
+      console.log(`🧭 [drift] Minat bergeser: +[${adds.join(', ')}] −[${dimmed.join(', ')}]`);
+      // catat siklus ini — drift berikutnya 30 hari lagi
+      await this.db.meta
+        .updateOne(
+          { _id: metaId } as any,
+          { $set: { value: { at: new Date().toISOString() } } },
+          { upsert: true }
+        )
+        .catch(() => null);
+      return ev;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * MESIN 2 — Goal Revision di finale bab.
+   * Bab baru lahir → daftar target ditulis ulang: yang tercapai keluar dari
+   * daftar aktif (→ achievedGoals + memori pencapaian), arah baru boleh masuk.
+   */
+  private async reviseGoals(userId: string, personaDoc: any, milestone: LifeMilestone): Promise<void> {
+    if (!this.client) return;
+    const goals: string[] = personaDoc?.selfProfile?.longTermGoals || [];
+    if (!goals.length) return;
+
+    const milestones = (personaDoc?.selfProfile?.milestones || [])
+      .map((m: any) => `${m.title} (${m.date})`)
+      .join('; ');
+    const memories = await this.db.memories
+      .find({ userId, category: { $in: ['goal', 'self', 'fact'] as any } })
+      .sort({ createdAt: -1 })
+      .limit(15)
+      .toArray()
+      .catch(() => [] as any[]);
+    const listing = memories.map((m: any, i: number) => `${i + 1}. "${String(m.content).slice(0, 120)}"`).join('\n');
+
+    try {
+      const res = await this.client.chat(
+        [
+          {
+            role: 'system',
+            content: [
+              'Kamu MESIN REVISI TARGET HIDUP untuk simulasi "Nisa". BAB BARU baru saja lahir — arah hidupnya bergeser. Tulis ulang daftar targetnya.',
+              '',
+              'Aturan:',
+              '1. achieved: target aktif yang BUKTI-BUKTI di memori menunjukkan SUDAH tercapai (sebut nomor bukti). Teksnya HARUS persis sama dengan daftar aktif. Max 2.',
+              '2. added: target baru (max 1, ≤80 karakter) yang tumbuh alami dari arah bab baru — bukan duplikat.',
+              '3. Target yang BELUM tercapai tidak boleh keluar dari daftar aktif.',
+              '4. Jawab HANYA JSON valid:',
+              '{"achieved":[{"goal":"...","note":"...","evidence":[2]}],"added":["..."]}',
+              'Kalau tidak ada yang berubah: {"achieved":[],"added":[]}',
+            ].join('\n'),
+          },
+          {
+            role: 'user',
+            content:
+              `Target AKTIF saat ini:\n${goals.map((g, i) => `${i + 1}. ${g}`).join('\n')}\n\n` +
+              `Milestone (arah hidup): ${milestones}\n` +
+              `Milestone BAB BARU: ${milestone.title} (${milestone.date}) — ${milestone.description || ''}\n\n` +
+              `Bukti memori:\n${listing || '(kosong)'}`,
+          },
+        ],
+        { temperature: 0.3 }
+      );
+      const json = (res.content || '').match(/\{[\s\S]*\}/);
+      if (!json) return;
+      const parsed = JSON.parse(json[0]) as {
+        achieved?: Array<{ goal: string; note?: string; evidence?: number[] }>;
+        added?: string[];
+      };
+
+      // ---- guards: achieved harus anggota daftar, bukti ≥1 ----
+      const achieved = (parsed.achieved || [])
+        .map((a) => ({
+          goal: String(a.goal || ''),
+          note: a.note ? String(a.note).slice(0, 200) : undefined,
+          evidence: Array.isArray(a.evidence) ? a.evidence : [],
+        }))
+        .filter((a) => a.goal && goals.includes(a.goal) && a.evidence.length >= 1)
+        .slice(0, 2);
+      const added = (parsed.added || [])
+        .map((s) => String(s).trim().slice(0, 80))
+        .filter((s) => s && !goals.includes(s))
+        .slice(0, 1);
+
+      if (!achieved.length && !added.length) return;
+
+      const newGoals = [...goals.filter((g) => !achieved.some((a) => a.goal === g)), ...added].slice(0, 6);
+      const entries = achieved.map((a) => ({ goal: a.goal, at: new Date().toISOString(), note: a.note }));
+
+      try {
+        if (entries.length) {
+          await this.db.personas.updateOne(
+            { userId } as any,
+            { $push: { 'selfProfile.achievedGoals': { $each: entries } } as any }
+          );
+        }
+        await this.db.personas.updateOne(
+          { userId } as any,
+          { $set: { 'selfProfile.longTermGoals': newGoals } as any }
+        );
+      } catch { /* optional */ }
+
+      for (const a of achieved) {
+        await this.db.memories
+          .insertOne({
+            userId,
+            content: `Aku udah capai target: ${a.goal}${a.note ? ` — ${a.note}` : ''}`,
+            importance: 0.8,
+            category: 'goal',
+            metadata: { about: 'self', source: 'finale', milestone: milestone.id },
+            createdAt: new Date(),
+            updatedAt: new Date(),
+            accessCount: 0,
+          } as any)
+          .catch(() => null);
+      }
+      console.log(
+        `🎯 [goals] Target ditulis ulang: tercapai [${achieved.map((a) => a.goal).join(', ')}], tambah [${added.join(', ')}]`
+      );
+    } catch {
+      /* revisi gagal → bab tetap lahir */
+    }
+  }
+
+  /**
+   * MESIN 3 — Bio Rewrite di ending besar.
+   * Ending struktural (kontrak) mengubah kehidupan: bio ditulis ulang —
+   * baris identitas TETAP, baris situasi (kerja/kota) berubah mengikuti
+   * ending. Memori transisi "dulu X, sekarang Y" selalu lahir.
+   */
+  private async rewriteBioForEnding(
+    userId: string,
+    endingId: string,
+    endingFinale: string,
+    persona: PersonaProfile | null
+  ): Promise<void> {
+    const bio = persona?.selfProfile?.bio;
+    if (!bio) return;
+    const STRUCTURAL = ['diperpanjang', 'resign-freelance', 'pindah-bandung'];
+    if (!STRUCTURAL.includes(endingId)) return;
+
+    const FALLBACK: Record<string, string> = {
+      diperpanjang:
+        'Kontrak kerjaku di kantor diperpanjang 1 tahun dengan kenaikan gaji — aku tetap mobile developer di Jakarta, lega banget.',
+      'resign-freelance':
+        'Aku resign dari kantor dan mulai jadi freelance mobile dev — project pertama dari kontak lama BANGKIT.',
+      'pindah-bandung':
+        'Aku pindah ke Bandung, mulai posisi mobile dev baru — jauh dari Jakarta, hidupku berubah bentuk.',
+    };
+
+    let newBio: string | null = null;
+    let transition: string = FALLBACK[endingId];
+
+    if (this.client) {
+      try {
+        const res = await this.client.chat(
+          [
+            {
+              role: 'system',
+              content: [
+                'Kamu MESIN PENULIS ULANG BIO untuk simulasi "Nisa". Ending besar baru saja terjadi dan struktur kehidupannya berubah (pekerjaan/kota). Tulis ulang bio-nya.',
+                '',
+                'Aturan MUTLAK:',
+                '1. Baris IDENTITAS tetap persis: nama & asal (Pasuruan/Politeknik Jember), BANGKIT, drum & musik, selera musik & buku, makanan/alergi, kakak Nelly & teman-teman, agama, kepribadian akhir.',
+                '2. HANYA baris SITUASI yang boleh berubah: pekerjaan, kota domisili, kondisi kontrak — konsisten dengan ending.',
+                '3. Suara orang pertama Nisa, gaya & panjang mirip bio lama.',
+                '4. transitionMemory: 1 kalimat sudut pandang Nisa "dulu X, sekarang Y".',
+                '5. Jawab HANYA JSON valid: {"bio":"...","transitionMemory":"..."}',
+              ].join('\n'),
+            },
+            { role: 'user', content: `BIO SEKARANG:\n${bio}\n\nENDING yang baru saja terjadi: ${endingFinale}` },
+          ],
+          { temperature: 0.4 }
+        );
+        const json = (res.content || '').match(/\{[\s\S]*\}/);
+        if (json) {
+          const parsed = JSON.parse(json[0]) as { bio?: string; transitionMemory?: string };
+          const cand = String(parsed.bio || '').trim();
+          // validasi: jangkar identitas + panjang masuk akal → baru diterima
+          if (/^Namaku Nisa/.test(cand) && cand.length > bio.length * 0.6 && cand.length < bio.length * 1.4) {
+            newBio = cand;
+            if (parsed.transitionMemory) transition = String(parsed.transitionMemory).slice(0, 300);
+          }
+        }
+      } catch { /* fallback */ }
+    }
+
+    if (newBio) {
+      try {
+        await this.db.personas.updateOne(
+          { userId } as any,
+          { $set: { 'selfProfile.bio': newBio, updatedAt: new Date() } as any }
+        );
+        console.log(`📖 [bio] Bio ditulis ulang utk ending "${endingId}"`);
+      } catch { /* optional */ }
+    }
+
+    await this.db.memories
+      .insertOne({
+        userId,
+        content: transition,
+        importance: 0.9,
+        category: 'self',
+        metadata: { about: 'self', source: 'ending', ending: endingId },
+        createdAt: new Date(),
+        updatedAt: new Date(),
+        accessCount: 0,
+      } as any)
+      .catch(() => null);
   }
 }
 

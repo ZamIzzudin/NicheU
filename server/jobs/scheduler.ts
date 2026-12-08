@@ -109,6 +109,10 @@ export class JobScheduler {
         // Revisi keyakinan diri — dia sadar "kok aku berubah pikiran"
         // (sekali/malam, LLM menilai pasangan memori lama↔baru)
         await this.dramaService.checkBeliefShifts(userId).catch(() => null);
+
+        // MESIN EVOLUSI DIRI 1 — Interest Drift (sekali/30 hari):
+        // minat bergeser mengikuti bukti memori, minat lama meredup
+        await this.dramaService.checkInterestDrift(userId, persona).catch(() => null);
       }
 
       // KEHIDUPAN NYATA: antrean balasan yang jatuh tempo — Nisa baru

@@ -231,10 +231,15 @@ export interface PersonaProfile {
 export interface SelfProfile {
   /** Narasi inti: latar belakang, pendidikan, kerja, keluarga, agama. */
   bio?: string;
-  /** Minat terstruktur — sumber material chat, jadwal & pencarian topik. */
+  /** Minat terstruktur — sumber material chat, jadwal & pencarian topik.
+   *  Berevolusi via Interest Drift Engine (bukan seed permanen). */
   interests?: string[];
-  /** Target/rencana jangka panjang. */
+  /** Minat lama yang meredup — tidak dihapus, bisa "nyala lagi" kalau muncul di memori. */
+  pastInterests?: string[];
+  /** Target/rencana jangka panjang — ditulis ulang di tiap finale bab. */
   longTermGoals?: string[];
+  /** Target yang SUDAH dicapai — riwayat pencapaian (keluar dari daftar aktif). */
+  achievedGoals?: Array<{ goal: string; at: string; note?: string }>;
   /** Teman dekat & keluarga — aktor pendukung kehidupan (ultah jadi agenda). */
   friends?: LifeFriend[];
   /** Milestone hidup besar (deadline kontrak, target, anniversary). */
@@ -326,7 +331,7 @@ export interface LifeEvent {
     moodEffect?: { valence?: number; energy?: number };
     resolvedAt: Date;
   };
-  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'seasonal' | 'chapter' | 'manual';
+  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'seasonal' | 'chapter' | 'manual' | 'drift';
   /** Peristiwa tentang SIAPA: hidup Nisa sendiri (default) atau kehidupan
    *  USER yang dia ikuti (interview, tes, rencana) — dua arah cerita. */
   subject?: 'nisa' | 'user';
@@ -371,6 +376,9 @@ export interface PendingReply {
   reason: AvailabilityStatus;
   /** Judul aktivitas yang menyibukkan (jika agenda). */
   activityTitle?: string;
+  /** Antrean tercipta SETELAH pamit "udah dulu ya, nanti kubalas" —
+   *  balasan jatuh tempo saat aktivitas selesai, bukan random 10-30 mnt. */
+  afterFarewell?: boolean;
   /** Pesan-pesan user yang menumpuk selama dia sibuk — dibalas
    *  sekaligus (digabung) saat antrean diproses. */
   texts: string[];
@@ -391,6 +399,7 @@ export interface AvailabilityInfo {
   activity?: {
     id: string;
     title: string;
+    startsAt: Date;
     endsAt: Date;
     flexible: boolean;
   };

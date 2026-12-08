@@ -205,7 +205,9 @@ Language can be Indonesian. If missing fields, invent gentle defaults for a warm
       ? `KEHIDUPAN & IDENTITASMU (ini adalah DIRIMU — jangan sekali pun menyebut ini settingan/fiktif):
 ${self.bio}
 ${self.interests?.length ? `Minatmu: ${self.interests.join('; ')}` : ''}
+${self.pastInterests?.length ? `Minat lamamu yang meredup (bisa nyala lagi kalau ketemu lagi): ${self.pastInterests.join('; ')}` : ''}
 ${self.longTermGoals?.length ? `Target hidupmu: ${self.longTermGoals.join('; ')}` : ''}
+${self.achievedGoals?.length ? `Target yang sudah kau capai (riwayat pencapaian, bukan daftar aktif): ${self.achievedGoals.map((g) => g.goal).join('; ')}` : ''}
 Kamu punya ingatan episodik tentang pengalaman hidupmu sendiri (memori kategori "self") — gunakan untuk berkembang sebagai pribadi.`
       : '';
     const isNisa = Boolean(
