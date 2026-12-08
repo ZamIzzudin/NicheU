@@ -220,31 +220,86 @@ function MoodPanel() {
         </div>
       </Card>
 
-      {/* Riwayat hari ini */}
+      {/* Riwayat hari ini — stepper vertikal yang mengular ke kolom berikutnya */}
       <Card>
-        <h3 className="mb-3 font-display text-xl font-bold text-brown">Riwayat mood hari ini</h3>
+        <h3 className="mb-4 font-display text-xl font-bold text-brown">Riwayat mood hari ini</h3>
         {mood.history?.length ? (
-          <div className="max-h-72 space-y-2 overflow-auto pr-1">
-            {[...mood.history].reverse().map((h, i) => (
-              <div key={i} className="flex items-center gap-3 rounded-md bg-cream px-3 py-2.5">
-                <div
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-lg"
-                  style={{ backgroundColor: h.color }}
-                >
-                  {h.emoji}
-                </div>
-                <div className="flex-1">
-                  <div className="font-semibold capitalize text-brown">
-                    {h.label} · <span className="text-xs font-normal text-ink-soft">{h.source}</span>
-                  </div>
-                  <div className="text-xs text-ink-soft">{h.note}</div>
-                </div>
-                <div className="whitespace-nowrap text-xs text-ink-soft">
-                  {new Date(h.at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </div>
+          (() => {
+            // sort by timestamp — urutan dari API tidak konsisten
+            const ordered = [...mood.history].sort(
+              (a, b) => +new Date(a.at) - +new Date(b.at)
+            ); // kronologis: pagi → sekarang
+            const half = Math.ceil(ordered.length / 2);
+            const cols = ordered.length <= 6 ? [ordered] : [ordered.slice(0, half), ordered.slice(half)];
+            const fmt = (at: string | Date) =>
+              new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+            return (
+              <div className="grid grid-cols-1 gap-x-8 gap-y-8 md:grid-cols-2">
+                {cols.map((col, ci) => {
+                  const base = ci === 0 ? 0 : half;
+                  return (
+                    <div key={ci} className="relative pb-4">
+                      {/* rel stepper */}
+                      <div aria-hidden className="absolute inset-y-0 left-[6.5px] w-px bg-ink/10" />
+                      {/* ekor ular: rail melengkung di ujung tiap kolom */}
+                      <svg
+                        aria-hidden
+                        viewBox="0 0 14 14"
+                        width="14"
+                        height="14"
+                        className="absolute bottom-[-13px] left-[5px]"
+                      >
+                        <path
+                          d="M 1 0 V 6 A 5 5 0 1 1 6 1"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="1.5"
+                          className="text-ink/15"
+                        />
+                      </svg>
+                      <div className="space-y-4">
+                        {col.map((h, idx) => {
+                          const isLatest = base + idx === ordered.length - 1;
+                          return (
+                            <div key={base + idx} className="flex items-start gap-3">
+                              <span className="relative z-10 mt-1 flex h-3.5 w-3.5 shrink-0">
+                                {isLatest ? (
+                                  <span
+                                    className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-40"
+                                    style={{ backgroundColor: h.color }}
+                                  />
+                                ) : null}
+                                <span
+                                  className="relative inline-flex h-3.5 w-3.5 rounded-full"
+                                  style={{ backgroundColor: h.color }}
+                                />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                                  <span className="text-base leading-none">{h.emoji}</span>
+                                  <span className="text-sm font-semibold capitalize text-brown">{h.label}</span>
+                                  {isLatest ? (
+                                    <span className="mini-pill bg-coral-pale text-coral">sekarang</span>
+                                  ) : null}
+                                  <span className="ml-auto text-[11px] tabular-nums text-ink-soft/70">
+                                    {fmt(h.at)}
+                                  </span>
+                                </div>
+                                <p className="mt-0.5 text-xs text-ink-soft">
+                                  {h.note ? `${h.note} · ` : ''}
+                                  <span className="text-ink-soft/60">{h.source}</span>
+                                </p>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
-            ))}
-          </div>
+            );
+          })()
         ) : (
           <p className="text-sm text-ink-soft">Belum ada history</p>
         )}
