@@ -10,3 +10,4 @@ web/build/
 web/.git/
 **/*.js.map
 screenshots/
+generated-test/
