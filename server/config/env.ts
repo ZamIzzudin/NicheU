@@ -49,6 +49,8 @@ export const env = {
   /** Vision-capable model for image understanding (defaults to API_MODEL). */
   visionModel: process.env.VISION_MODEL || process.env.API_MODEL || 'gpt-4o-mini',
   enableImageUnderstanding: bool('ENABLE_IMAGE_UNDERSTANDING', true),
+  /** Set false untuk run API-only/web-only tanpa menyambung WhatsApp (dev, screenshot). */
+  enableWhatsapp: bool('ENABLE_WHATSAPP', true),
   /** Max image bytes to download/describe (default 5MB). */
   maxImageBytes: num('MAX_IMAGE_BYTES', 5 * 1024 * 1024),
   // Always store/lookup as digits only so API + WA bot share the same key

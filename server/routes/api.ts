@@ -28,7 +28,7 @@ export function createApiRouter(deps: {
   conversationService: ConversationService;
   reminderService: ReminderService;
   botService: BotService;
-  whatsappBot: WhatsAppBot;
+  whatsappBot?: WhatsAppBot;
   client: Client;
   userStateService: UserStateService;
   agendaService: AgendaService;
@@ -113,7 +113,13 @@ export function createApiRouter(deps: {
       },
       services: {
         mongodb: mongoOk ? 'connected' : 'disconnected',
-        whatsapp: whatsappBot.isConnected() ? 'connected' : whatsappBot.getQRCode() ? 'connecting' : 'disconnected',
+        whatsapp: whatsappBot
+          ? whatsappBot.isConnected()
+            ? 'connected'
+            : whatsappBot.getQRCode()
+              ? 'connecting'
+              : 'disconnected'
+          : 'disabled',
         agent: client ? 'ready' : 'not ready',
       },
     });
@@ -740,6 +746,10 @@ export function createApiRouter(deps: {
   });
 
   router.get('/whatsapp/qr', (_req, res) => {
+    if (!whatsappBot) {
+      res.json({ qr: null, connected: false, status: 'disabled', qrUpdatedAt: null, lastError: null });
+      return;
+    }
     const status = whatsappBot.getStatus();
     res.json({
       qr: whatsappBot.getQRCode(),
@@ -751,11 +761,16 @@ export function createApiRouter(deps: {
   });
 
   router.get('/whatsapp/status', (_req, res) => {
+    if (!whatsappBot) {
+      res.json({ connected: false, status: 'disabled', qrUpdatedAt: null, lastError: null });
+      return;
+    }
     res.json(whatsappBot.getStatus());
   });
 
   router.post('/whatsapp/restart', async (_req, res) => {
     try {
+      if (!whatsappBot) return res.status(400).json({ error: 'WhatsApp bot disabled' });
       await whatsappBot.restartPairing(true);
       res.json({
         success: true,
@@ -772,6 +787,7 @@ export function createApiRouter(deps: {
   router.post('/whatsapp/session', async (req, res) => {
     try {
       const files = req.body?.files;
+      if (!whatsappBot) return res.status(400).json({ error: 'WhatsApp bot disabled' });
       if (!files || typeof files !== 'object' || Array.isArray(files)) {
         return res.status(400).json({
           error: 'Body harus berupa { files: { "nama.json": "<base64>" } }',

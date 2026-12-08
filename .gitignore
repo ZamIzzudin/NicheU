@@ -9,3 +9,4 @@ web/.next/
 web/build/
 web/.git/
 **/*.js.map
+screenshots/

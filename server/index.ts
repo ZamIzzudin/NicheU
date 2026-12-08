@@ -88,26 +88,31 @@ async function main() {
     topicsService: topicService,
   });
 
-  console.log('📱 Starting WhatsApp bot...');
-  const whatsappBot = new WhatsAppBot(
-    client,
-    tools,
-    memoryService,
-    personaService,
-    scheduleService,
-    conversationService,
-    proactiveService,
-    moodService,
-    reminderService,
-    userStateService,
-    agendaService,
-    topicService
-  );
-  await whatsappBot.start();
-  console.log('✓ WhatsApp bot started\n');
+  let whatsappBot: WhatsAppBot | null = null;
+  if (env.enableWhatsapp) {
+    console.log('📱 Starting WhatsApp bot...');
+    whatsappBot = new WhatsAppBot(
+      client,
+      tools,
+      memoryService,
+      personaService,
+      scheduleService,
+      conversationService,
+      proactiveService,
+      moodService,
+      reminderService,
+      userStateService,
+      agendaService,
+      topicService
+    );
+    await whatsappBot.start();
+    console.log('✓ WhatsApp bot started\n');
+  } else {
+    console.log('📵 WhatsApp bot DISABLED (ENABLE_WHATSAPP=false) — mode API/web only\n');
+  }
 
   const sendOutbound = async (userId: string, text: string) => {
-    if (!whatsappBot.isConnected()) return;
+    if (!whatsappBot || !whatsappBot.isConnected()) return;
     await whatsappBot.sendToUser(userId, text);
     console.log(`📤 Outbound -> ${userId}: ${text.slice(0, 80)}...`);
   };
@@ -152,9 +157,7 @@ async function main() {
   app.use(cors());
   app.use(express.json({ limit: '1mb' }));
 
-  app.use(
-    '/api',
-    createApiRouter({
+  const router = createApiRouter({
       db,
       tools,
       memoryService,
@@ -164,13 +167,13 @@ async function main() {
       conversationService,
       reminderService,
       botService,
-      whatsappBot,
+      whatsappBot: whatsappBot ?? undefined,
       client,
       userStateService,
       agendaService,
       topicService,
-    })
-  );
+    });
+  app.use('/api', router);
 
   app.use((err: any, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
     console.error('API Error:', err);
@@ -188,7 +191,7 @@ async function main() {
     console.log('\n🛑 Shutting down...');
     scheduler.stop();
     server.close();
-    await whatsappBot.disconnect();
+    if (whatsappBot) await whatsappBot.disconnect();
     await db.close();
     process.exit(0);
   };
