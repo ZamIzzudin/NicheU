@@ -387,6 +387,35 @@ function PersonaPanel() {
           <Info label="Boundaries" value={persona.boundaries || '-'} />
         </div>
       </div>
+
+      {persona.selfProfile ? (
+        <div className="mt-6 rounded-xl border border-[#ddd0f5] bg-[#f8f5fe] p-5">
+          <div className="mb-3 flex items-center justify-between">
+            <h3 className="font-display text-lg font-bold text-[#5b21b6]">🧠 Kehidupan & diri Nisa</h3>
+            <span className="pill-tag bg-[#ede9fe] text-[#5b21b6]">self-profile</span>
+          </div>
+          <div className="grid gap-4 text-sm md:grid-cols-2">
+            <div className="md:col-span-2">
+              <div className="eyebrow mb-1 text-[#5b21b6]/70">Bio</div>
+              <p className="whitespace-pre-line text-ink-soft">{persona.selfProfile.bio}</p>
+            </div>
+            <div className="md:col-span-2">
+              <div className="eyebrow mb-1 text-[#5b21b6]/70">Interests</div>
+              <p className="text-ink-soft">
+                {persona.selfProfile.interests?.join(' • ') || '-'}
+              </p>
+            </div>
+            <div className="md:col-span-2">
+              <div className="eyebrow mb-1 text-[#5b21b6]/70">Long-term goals</div>
+              <p className="text-ink-soft">{persona.selfProfile.longTermGoals?.join(' • ') || '-'}</p>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-6 rounded-xl border border-dashed border-ink/20 bg-paper p-4 text-sm text-ink-soft">
+          selfProfile belum ada — jalankan <code className="text-coral">node scripts/seed-persona.js</code> untuk mengisi kehidupan Nisa (bio, minat, target, cuti, agenda les).
+        </div>
+      )}
     </Card>
   );
 }
