@@ -98,6 +98,9 @@ export class JobScheduler {
         await this.dramaService.checkSeasonal(userId, persona, this.agendaService).catch(() => null);
         await this.dramaService.checkFriendArcs(userId, persona).catch(() => null);
         await this.dramaService.dailyRoll(userId, persona, schedule).catch(() => null);
+        // MESIN BAB: hidup tak pernah tamat — saat ruang terbuka,
+        // bab baru lahir (goal segar ± orang baru masuk hidupnya)
+        await this.dramaService.checkNextChapter(userId, persona).catch(() => null);
         const askedN = await this.dramaService.checkUserEvents(userId).catch(() => 0);
         const resolvedN = await this.dramaService.sweep(userId).catch(() => 0);
         if (resolvedN > 0) console.log(`🎭 ${resolvedN} peristiwa hidup terselesaikan`);

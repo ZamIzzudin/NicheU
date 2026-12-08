@@ -253,6 +253,10 @@ export interface LifeFriend {
   note?: string;
   /** Kondisi hubungan dengan Nisa saat ini — warnai cara dia menyebut teman. */
   relationship?: 'baik' | 'dekat' | 'renggang' | 'cekcok' | 'dekat-kembali';
+  /** Dari mana mereka berkenalan — keterangan yang lahir dari cerita. */
+  origin?: string;
+  /** Teman yang lahir dari mesin bab (bukan seed awal). */
+  generated?: boolean;
 }
 
 /** Tanggal bersejarah dalam setahun (MM-DD) yang Nisa kenang tiap tahun. */
@@ -318,7 +322,7 @@ export interface LifeEvent {
     moodEffect?: { valence?: number; energy?: number };
     resolvedAt: Date;
   };
-  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'seasonal' | 'manual';
+  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'seasonal' | 'chapter' | 'manual';
   /** Peristiwa tentang SIAPA: hidup Nisa sendiri (default) atau kehidupan
    *  USER yang dia ikuti (interview, tes, rencana) — dua arah cerita. */
   subject?: 'nisa' | 'user';

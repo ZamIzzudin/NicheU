@@ -4,7 +4,9 @@ import {
   LifeEventCategory,
   LifeEventIntensity,
   LifeEventResolutionKind,
+  LifeFriend,
   LifeMilestone,
+  Memory,
   PersonaProfile,
 } from '../../../shared/types';
 import { ObjectId } from 'mongodb';
@@ -109,7 +111,7 @@ export class DramaService {
    * Kategori dipilih SELARAS konteks hari itu (padat kerja → drama kantor,
    * hari senggang → sosial) supaya terasa nyambung dengan hidupnya.
    */
-  async dailyRoll(userId: string, _persona: PersonaProfile | null, schedule: DailySchedule | null): Promise<LifeEvent | null> {
+  async dailyRoll(userId: string, persona: PersonaProfile | null, schedule: DailySchedule | null): Promise<LifeEvent | null> {
     const todayISO = formatDateInTz();
     const pending = await this.db.lifeEvents
       .find({ userId, status: 'pending' })
@@ -156,14 +158,18 @@ export class DramaService {
     if (Math.random() > chance) return null;
 
     const category = this.pickCategory(schedule, cooldownCats);
-    const pool = POOL[category];
-    if (!pool?.length) return null;
 
     // hindari duplikat judul yang masih pending
     const pendingTitles = new Set(pending.map((p) => p.title));
-    const candidates = pool.filter((t) => !pendingTitles.has(t.title));
-    if (!candidates.length) return null;
-    const tpl = candidates[Math.floor(Math.random() * candidates.length)];
+
+    // ===== FRIKSI GENERATIF: setengah waktu lahir dari LLM — berpijak
+    // teman, memori & aktivitas HARI INI, jadi kalimatnya tak pernah habis
+    // (gagal → jatuh ke pool tetap seperti biasa)
+    const tpl =
+      (this.client && Math.random() < 0.5
+        ? await this.generateFriction(userId, category, persona, schedule).catch(() => null)
+        : null) || this.pickFromPool(category, pendingTitles);
+    if (!tpl) return null;
 
     return this.create(userId, {
       title: tpl.title,
@@ -174,6 +180,18 @@ export class DramaService {
       source: 'generator',
       expiresInDays: 3,
     });
+  }
+
+  /** Friksi dari pool tetap (fallback bila LLM tak tersedia/gagal). */
+  private pickFromPool(
+    category: LifeEventCategory,
+    pendingTitles: Set<string>
+  ): { title: string; description: string; intensity: LifeEventIntensity; mood: { valence: number; energy: number } } | null {
+    const pool = POOL[category];
+    if (!pool?.length) return null;
+    const candidates = pool.filter((t) => !pendingTitles.has(t.title));
+    if (!candidates.length) return null;
+    return candidates[Math.floor(Math.random() * candidates.length)];
   }
 
   private pickCategory(schedule: DailySchedule | null, cooldownCats: Set<string> = new Set()): LifeEventCategory {
@@ -200,6 +218,256 @@ export class DramaService {
       if (r <= 0) return cat;
     }
     return 'sosial';
+  }
+
+  // ================= MESIN BAB — CERITA TANPA UJUNG =================
+
+  /**
+   * Arc yang selesai melahirkan arc berikutnya. Kontrak les/kantor yang
+   * usai BUKAN "ending cerita" — hanya bab yang menutup. Bab baru lahir
+   * dari endingnya: goal baru 60–180 hari ke depan, kadang membawa ORANG
+   * BARU (teman les, PM kantor, kenalan konser) yang kemudian hidup
+   * permanen di dunia Nisa (ultah, friksi, arc, konteks prompt).
+   * Cerita mengalir terus seperti kehidupan — tidak pernah tamat.
+   *
+   * Dipanggil scheduler saat ruang hidupnya longgar (cooldown 30 hari),
+   * dan dari resolve() setiap kali finale dibahas bersama user.
+   */
+  async checkNextChapter(userId: string, persona: PersonaProfile | null): Promise<LifeEvent | null> {
+    if (!this.client) return null;
+    try {
+      const last = await this.db.meta.findOne({ _id: `drama:chapter:last:${userId}` } as any);
+      const lastVal = (last as any)?.value as { at?: string } | undefined;
+      if (lastVal?.at && Date.now() - new Date(lastVal.at).getTime() < 30 * 86400_000) return null;
+    } catch {
+      /* meta optional */
+    }
+
+    // ruang hidup: maksimal 2 benang besar berjalan bersamaan
+    const unfinished = await this.unfinishedMilestones(userId, persona);
+    if (unfinished.length > 1) return null;
+
+    return this.generateNextChapter(userId, {});
+  }
+
+  private async unfinishedMilestones(userId: string, persona: PersonaProfile | null): Promise<LifeMilestone[]> {
+    const milestones = persona?.selfProfile?.milestones || [];
+    const out: LifeMilestone[] = [];
+    for (const m of milestones) {
+      const finale = await this.db.lifeEvents
+        .findOne({ userId, dedupKey: `ms-finale-${m.id}` })
+        .catch(() => null);
+      if (!finale) out.push(m);
+    }
+    return out;
+  }
+
+  /**
+   * Lahir kan bab baru via LLM, berpijak bio + teman + peristiwa terakhir
+   * + memori segar. Persisten: milestone & teman baru ditulis ke dokumen
+   * persona (dunia berubah permanen), event pembuka masuk life_events.
+   */
+  private async generateNextChapter(
+    userId: string,
+    opts: { finaleTitle?: string; ending?: string }
+  ): Promise<LifeEvent | null> {
+    if (!this.client) return null;
+    let doc: any = null;
+    try {
+      doc = await this.db.personas.findOne({ userId });
+    } catch {
+      /* tanpa persona → bab tetap bisa lahir sebagai event */
+    }
+    const self = doc?.selfProfile || doc;
+    const friends = (self?.friends || []) as LifeFriend[];
+    const milestones = (self?.milestones || doc?.selfProfile?.milestones || []) as LifeMilestone[];
+
+    const recent = await this.db.lifeEvents
+      .find({ userId, status: { $in: ['resolved', 'expired'] } })
+      .sort({ updatedAt: -1 })
+      .limit(6)
+      .toArray()
+      .catch(() => [] as LifeEvent[]);
+    const memories = await this.db.memories
+      .find({ userId })
+      .sort({ createdAt: -1 })
+      .limit(5)
+      .toArray()
+      .catch(() => [] as Memory[]);
+
+    const sys = `Kamu MESIN BAB untuk simulasi kehidupan "Nisa" — wanita mobile developer di Jakarta, drummer, alumni BANGBIT, Muslim, alergi udang, asam lambung, les bahasa Inggris demi cita-cita ke Inggris, asal Pasuruan. Cerita ini TIDAK PUNYA UJUNG: setiap bab yang menutup melahirkan bab berikutnya.
+
+TUGASMU sekarang: lahirkan BAB HIDUP BARU yang tumbuh dari keadaan terkini.
+
+Aturan:
+1. milestone: SATU goal/tenggat alami 60–180 hari ke depan (ISO YYYY-MM-DD), berpijak bio + peristiwa terakhir. JANGAN duplikat tema yang masih berjalan: ${milestones.map((m) => m.title).join('; ') || '(kosong)'}. Bisa ambisius kecil, bisa mendadak, bisa tumbuh dari ending terakhir.
+2. friend: OPTIONAL (sekitar 40%): ORANG BARU yang masuk hidupnya karena bab ini — teman les, PM kantor sebelah, kenalan konser, tetangga kos, alumni BANGBIT. Nama Indonesia wajar, birthday format MM-DD acak, relationship SATU dari (baik|dekat|renggang|cekcok|dekat-kembali), origin singkat. JANGAN pakai nama yang sudah ada: ${friends.map((f) => f.name).join(', ') || '-'}.
+3. introEvent: kejadian KECIL pembuka bab — sudut pandang Nisa, natural sehari-hari, BUKAN sinetron. intensity mild atau medium.
+4. Semua bahasa Indonesia santai, khas cewek 26 tahun.
+5. Jawab HANYA JSON valid:
+{"milestone":{"id":"slug-unik","title":"...","date":"YYYY-MM-DD","kind":"goal|deadline","description":"..."},"friend":{"name":"...","nickname":"...","birthday":"MM-DD","relationship":"...","origin":"..."},"introEvent":{"title":"...","description":"...","category":"kerja|les|sosial|keluarga|kesehatan|hubungan","intensity":"mild|medium"}}
+(kunci "friend" boleh null kalau bab ini tidak membawa orang baru)`
+
+    const trigger = opts.finaleTitle
+      ? `Bab yang BARU SAJA menutup: "${opts.finaleTitle}". Kejadiannya: ${opts.ending || '(belum diceritakan detail)'}. Lahir kan bab berikutnya yang tumbuh dari ending ini.`
+      : 'Hidupnya berjalan rutin belakangan — lahir kan bab kecil berikutnya yang segar.';
+
+    try {
+      const res = await this.client.chat(
+        [
+          { role: 'system', content: sys },
+          {
+            role: 'user',
+            content: `${trigger}\n\nPeristiwa terakhirnya: ${recent.map((e) => e.title).slice(0, 6).join(' | ') || '-'}\nMemori segar: ${memories.map((m) => String(m.content).slice(0, 90)).join(' | ') || '-'}`,
+          },
+        ],
+        { temperature: 0.9 }
+      );
+      const json = (res.content || '').match(/\{[\s\S]*\}/);
+      if (!json) return null;
+      const parsed = JSON.parse(json[0]) as any;
+      const ms = parsed.milestone;
+      if (!ms?.title || !/^\d{4}-\d{2}-\d{2}$/.test(String(ms.date))) return null;
+
+      const milestone: LifeMilestone = {
+        id:
+          String(ms.id || '')
+            .replace(/[^a-z0-9-]+/gi, '-')
+            .toLowerCase()
+            .replace(/^-+|-+$/g, '')
+            .slice(0, 40) || `bab-${Date.now()}`,
+        title: String(ms.title).slice(0, 120),
+        date: String(ms.date).slice(0, 10),
+        kind: ms.kind === 'deadline' ? 'deadline' : 'target',
+        description: ms.description ? String(ms.description).slice(0, 300) : undefined,
+      };
+
+      let friend: LifeFriend | null = null;
+      if (parsed.friend?.name) {
+        friend = {
+          name: String(parsed.friend.name).slice(0, 40),
+          nickname: parsed.friend.nickname ? String(parsed.friend.nickname).slice(0, 20) : undefined,
+          birthday: /^\d{2}-\d{2}$/.test(String(parsed.friend.birthday)) ? String(parsed.friend.birthday) : undefined,
+          relationship: ['baik', 'dekat', 'renggang', 'cekcok', 'dekat-kembali'].includes(parsed.friend.relationship)
+            ? parsed.friend.relationship
+            : 'baik',
+          origin: parsed.friend.origin ? String(parsed.friend.origin).slice(0, 120) : undefined,
+          generated: true,
+        };
+      }
+
+      // hindari bab kembar (LLM bisa balas mirip) — dedup per milestone
+      if (await this.db.lifeEvents.findOne({ userId, dedupKey: `chapter-${milestone.id}` }).catch(() => null)) {
+        return null;
+      }
+
+      // simpan ke persona — dunianya berubah permanen
+      if (doc) {
+        const push: Record<string, any> = { 'selfProfile.milestones': milestone };
+        if (friend) push['selfProfile.friends'] = friend;
+        try {
+          await this.db.personas.updateOne({ userId }, { $push: push }, { upsert: true });
+        } catch {
+          /* gagal simpan → bab tetap lahir sebagai event */
+        }
+      }
+      try {
+        await this.db.meta
+          .updateOne(
+            { _id: `drama:chapter:last:${userId}` } as any,
+            {
+              $set: {
+                value: {
+                  at: new Date().toISOString(),
+                  milestoneId: milestone.id,
+                  friend: friend?.name,
+                  fromFinale: opts.finaleTitle || undefined,
+                },
+              },
+            },
+            { upsert: true }
+          )
+          .catch(() => null);
+      } catch {
+        /* optional */
+      }
+
+      const intro = parsed.introEvent || {};
+      const validCats = ['kerja', 'les', 'sosial', 'keluarga', 'kesehatan', 'hubungan'];
+      const ev = await this.create(userId, {
+        title: intro.title ? String(intro.title).slice(0, 120) : `Bab baru: ${milestone.title}`,
+        description: intro.description
+          ? String(intro.description).slice(0, 400)
+          : milestone.description || milestone.title,
+        category: validCats.includes(intro.category) ? intro.category : 'lainnya',
+        intensity: intro.intensity === 'medium' ? 'medium' : 'mild',
+        source: 'chapter',
+        dedupKey: `chapter-${milestone.id}`,
+        expiresInDays: 10,
+        metadata: { milestone: milestone.id, friend: friend?.name, fromFinale: opts.finaleTitle || undefined },
+      });
+      console.log(`📖 [drama] Bab baru: "${milestone.title}"${friend ? ` (+ kenalan baru: ${friend.name})` : ''}`);
+      return ev;
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Friksi GENERATIF: setengah dari friksi harian lahir dari LLM —
+   * berpijak teman, memori, dan aktivitas HARI INI — supaya kalimatnya
+   * tidak pernah habis (bukan kaleng dari pool tetap).
+   * Gagal LLM → null (pemanggil jatuh ke pool).
+   */
+  private async generateFriction(
+    userId: string,
+    category: LifeEventCategory,
+    persona: PersonaProfile | null,
+    schedule: DailySchedule | null
+  ): Promise<{ title: string; description: string; intensity: LifeEventIntensity; mood: { valence: number; energy: number } } | null> {
+    if (!this.client) return null;
+    try {
+      const self = (persona as any)?.selfProfile || {};
+      const friends = (self.friends || []) as LifeFriend[];
+      const memories = await this.db.memories
+        .find({ userId })
+        .sort({ createdAt: -1 })
+        .limit(3)
+        .toArray()
+        .catch(() => [] as Memory[]);
+      const activities = (schedule?.activities || []).slice(0, 3).map((a) => a.title).join(', ');
+
+      const res = await this.client.chat(
+        [
+          {
+            role: 'system',
+            content:
+              'Kamu generator friksi harian kecil untuk simulasi hidup "Nisa" (mobile developer Jakarta, drummer, les Inggris, alergi udang, asam lambung). Satu friksi kategori "' +
+              category +
+              '" yang SPESIFIK dan SEGAR untuk hari ini — sudut pandang Nisa, natural, kecil tapi nyata, bukan sinetron. Jawab HANYA JSON: {"title":"...","description":"...","intensity":"mild|medium","mood":{"valence":<angka -0.2..0.2>,"energy":<angka -0.2..0.2>}}',
+          },
+          {
+            role: 'user',
+            content: `Teman hidupnya: ${friends.map((f) => `${f.name} (${f.relationship || 'baik'})`).join(', ') || '-'}\nAktivitas hari ini: ${activities || 'santai'}\nMemori segar: ${memories.map((m) => String(m.content).slice(0, 80)).join(' | ') || '-'}\n\nFriksi kategori "${category}" hari ini:`,
+          },
+        ],
+        { temperature: 1 }
+      );
+      const json = (res.content || '').match(/\{[\s\S]*\}/);
+      if (!json) return null;
+      const parsed = JSON.parse(json[0]) as any;
+      if (!parsed.title || !parsed.description) return null;
+      const clamp = (v: any, lo = -0.2, hi = 0.2) =>
+        Math.max(lo, Math.min(hi, Number(v) || 0));
+      return {
+        title: String(parsed.title).slice(0, 90),
+        description: String(parsed.description).slice(0, 350),
+        intensity: parsed.intensity === 'medium' ? 'medium' : 'mild',
+        mood: { valence: clamp(parsed.mood?.valence), energy: clamp(parsed.mood?.energy) },
+      };
+    } catch {
+      return null;
+    }
   }
 
   // ================= MILESTONE (kontrak kerja, dsb.) =================
@@ -664,6 +932,14 @@ export class DramaService {
       }
     }
 
+    // ===== MESIN BAB: finale usai BUKAN akhir cerita — bab berikutnya
+    // lahir dari endingnya (goal baru ± kadang orang baru masuk hidupnya)
+    if (ev.metadata?.finale && kind !== 'berlalu') {
+      await this
+        .generateNextChapter(ev.userId, { finaleTitle: ev.title, ending: outcome.slice(0, 200) })
+        .catch(() => null);
+    }
+
     console.log(`🎭 [drama] ✓ ${ev.title} → ${kind}`);
     return { ...ev, status: kind === 'berlalu' ? 'expired' : 'resolved', resolution };
   }
@@ -1022,7 +1298,8 @@ export class DramaService {
     if (!friends.length) return '';
     const parts = friends.slice(0, 5).map((f) => {
       const rel = f.relationship ? ` (${f.relationship})` : '';
-      return `${f.nickname || f.name}${rel}`;
+      const from = f.origin ? ` — ${f.origin}` : '';
+      return `${f.nickname || f.name}${rel}${from}`;
     });
     return `Sahabatmu & kondisinya: ${parts.join(', ')}. Fia lagi drama sama pacarnya — kamu tempat curhatnya.`;
   }
