@@ -155,7 +155,6 @@ export default function MemoryGraph() {
           {stats.friend ? (
             <span className="pill-tag bg-[#ccfbf1] text-[#0f766e]">👥 teman Nisa: {stats.friend}</span>
           ) : null}
-          <span>• drag = rotasi • scroll = zoom • hover = baca memori</span>
         </div>
       )}
       {error ? (
