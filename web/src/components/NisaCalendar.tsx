@@ -13,6 +13,8 @@ import {
   Laptop,
   Pin,
   Plus,
+  ChevronLeft,
+  ChevronRight,
 } from 'lucide-react';
 import Modal from './Modal';
 
@@ -208,19 +210,29 @@ export default function NisaCalendar() {
 
   return (
     <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="relative grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* ============ KALENDER ============ */}
         <div className="lg:col-span-2">
           <div className="card p-6">
             <div className="mb-4 flex items-center justify-between">
-              <button onClick={() => shiftMonth(-1)} className="btn btn-secondary !px-3 !py-1.5 text-sm">
-                ‹
+              <button
+                onClick={() => shiftMonth(-1)}
+                className="btn btn-secondary !px-2.5 !py-1.5"
+                aria-label="Bulan sebelumnya"
+                title="Bulan sebelumnya"
+              >
+                <ChevronLeft size={16} />
               </button>
               <h2 className="font-display text-2xl font-bold text-brown">
                 {MONTH_NAMES[m - 1]} {y}
               </h2>
-              <button onClick={() => shiftMonth(1)} className="btn btn-secondary !px-3 !py-1.5 text-sm">
-                ›
+              <button
+                onClick={() => shiftMonth(1)}
+                className="btn btn-secondary !px-2.5 !py-1.5"
+                aria-label="Bulan berikutnya"
+                title="Bulan berikutnya"
+              >
+                <ChevronRight size={16} />
               </button>
             </div>
 
@@ -230,7 +242,13 @@ export default function NisaCalendar() {
               ))}
             </div>
 
-            <div className="grid grid-cols-7 gap-1.5">
+            {/* grid hari persegi: tinggi = lebar, baris terbagi rata */}
+            <div
+              className="aspect-square grid grid-cols-7 gap-1.5"
+              style={{
+                gridTemplateRows: `repeat(${Math.ceil(cells.length / 7)}, minmax(0, 1fr))`,
+              }}
+            >
               {cells.map((c, i) => {
                 if (!c.date) return <div key={`blank-${i}`} />;
                 const sched = byDate.get(c.date);
@@ -243,7 +261,7 @@ export default function NisaCalendar() {
                   <button
                     key={c.date}
                     onClick={() => c.date && setSelected(c.date)}
-                    className={`flex min-h-[56px] flex-col justify-center rounded-lg border p-1.5 text-left transition ${
+                    className={`flex flex-col rounded-lg border p-1.5 text-left transition ${
                       isSel
                         ? 'border-coral bg-coral-pale/50'
                         : hasData
@@ -263,16 +281,13 @@ export default function NisaCalendar() {
             </div>
 
             {loading ? <div className="mt-3 text-xs text-ink-soft">Memuat…</div> : null}
-
-            <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-ink-soft">
-              <span className="pill-tag bg-mustard-pale text-mustard-ink">cincin = hari ini</span>
-              <span>emoji = mood · latar krem = ada jadwal · klik utk detail</span>
-            </div>
           </div>
         </div>
 
         {/* ============ SIDEBAR: AGENDA MENDATANG ============ */}
-        <div className="card flex flex-col p-5">
+        {/* absolut di desktop: tinggi persis = tinggi kalender (tidak ikut memanjang),
+            konten lebih panjang → scroll internal */}
+        <div className="card flex flex-col p-5 lg:absolute lg:inset-y-0 lg:right-0 lg:w-[calc((100%_-_48px)/3)]">
           <div className="mb-3 flex shrink-0 items-center justify-between">
             <h3 className="font-display text-lg font-bold text-brown">Kehidupan Nisa</h3>
             {selfState ? (

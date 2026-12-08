@@ -129,14 +129,16 @@ export default function AppShell({
         {brand(folded)}
         {navList(folded)}
         <div className="border-t border-ink/10 p-2">
-          <button onClick={toggleFold} className="nav-item w-full" title={folded ? 'Bentangkan' : 'Lipat'}>
+          <button
+            onClick={toggleFold}
+            className="nav-item w-full justify-center"
+            title={folded ? 'Bentangkan' : 'Lipat sidebar'}
+            aria-label={folded ? 'Bentangkan sidebar' : 'Lipat sidebar'}
+          >
             {folded ? (
-              <PanelLeftOpen size={18} strokeWidth={1.8} className="mx-auto" />
+              <PanelLeftOpen size={18} strokeWidth={1.8} />
             ) : (
-              <>
-                <PanelLeftClose size={18} strokeWidth={1.8} className="shrink-0" />
-                <span>Lipat sidebar</span>
-              </>
+              <PanelLeftClose size={18} strokeWidth={1.8} />
             )}
           </button>
         </div>
