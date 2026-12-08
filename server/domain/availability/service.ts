@@ -1,0 +1,315 @@
+import { Database } from '../../db/mongo';
+import { env } from '../../config/env';
+import { AvailabilityInfo, DailySchedule } from '../../../shared/types';
+import { formatDateInTz, formatTimeInTz, zonedDateTime } from '../../utils/time';
+
+/**
+ * KEHIDUPAN NYATA — ketersediaan Nisa.
+ *
+ * Prinsip: Nisa bukan API yang selalu 200. Ketika jadwalnya bilang dia
+ * sedang les/meeting (aktivitas [penting] / agenda fixed), dia BENAR-BENAR
+ * tidak membalas sampai selesai. Agenda santai (kumpul, jalan-jalan) masih
+ * bisa distraksi — tapi balasannya datang 10–30 menit kemudian, bukan
+ * instan. Malam hari dia tidur; pesan subuh-malam dibalas begitu bangun.
+ *
+ * Klasifikasi per aktivitas:
+ * - flexible === false (les, meeting, konser — injectAgendaActivities) → busy_hard
+ * - flexible === true (nongkrong, olahraga ringan) → busy_soft
+ * - jam tidur (quiet hours, lintas tengah malam) → asleep
+ */
+export class AvailabilityService {
+  constructor(private db: Database) {}
+
+  /**
+   * Ketersediaan SEKARANG. `schedule` opsional (bot/scheduler sudah punya
+   * jadwal hari ini — hindari query ganda); kalau tidak diberikan, ambil
+   * sendiri dari koleksi schedules.
+   */
+  async checkNow(
+    userId: string,
+    schedule?: DailySchedule | null
+  ): Promise<AvailabilityInfo> {
+    const sched = schedule !== undefined ? schedule : await this.getTodaySchedule(userId);
+    const now = Date.now();
+
+    if (sched) {
+      // Aktivitas yang sedang berlangsung menurut WAKTU (bukan status —
+      // status hanya diperbarui tiap tick 30 detik).
+      const ongoing = sched.activities
+        .filter((a) => {
+          const s = new Date(a.startAt).getTime();
+          const e = new Date(a.endAt).getTime();
+          return now >= s && now < e;
+        })
+        .sort((a, b) => {
+          // Prioritas: yang tidak fleksibel dulu, lalu yang paling lama.
+          const fa = a.flexible === false ? 0 : 1;
+          const fb = b.flexible === false ? 0 : 1;
+          if (fa !== fb) return fa - fb;
+          return new Date(b.endAt).getTime() - new Date(a.endAt).getTime();
+        });
+
+      if (ongoing.length) {
+        const a = ongoing[0];
+        const hard = a.flexible === false;
+        const endsAt = new Date(a.endAt);
+        return {
+          status: hard ? 'busy_hard' : 'busy_soft',
+          activity: {
+            id: a.id,
+            title: a.title,
+            endsAt,
+            flexible: a.flexible !== false,
+          },
+          freeAt: hard ? endsAt : undefined,
+          reason: hard
+            ? `sedang ${a.title} (tidak bisa diganggu) sampai ${formatTimeInTz(endsAt)}`
+            : `sedang ${a.title} (bisa distraksi) sampai ${formatTimeInTz(endsAt)}`,
+        };
+      }
+    }
+
+    // Jam tidur — lintas tengah malam (mis. 23:30–06:30).
+    if (env.enableQuietHours && this.isSleepTime()) {
+      const wake = this.wakeTimeToday();
+      return {
+        status: 'asleep',
+        freeAt: wake,
+        reason: `sedang tidur — bangun sekitar ${formatTimeInTz(wake)}`,
+      };
+    }
+
+    return { status: 'free', reason: 'bebas' };
+  }
+
+  /**
+   * Pesan user datang saat Nisa tidak tersedia → masuk antrean.
+   * Satu antrean per user; pesan baru menumpuk di antrean yang sama.
+   * dueAt selalu yang PALING AWAL (antrean lama vs hitungan baru).
+   */
+  async queueReply(userId: string, info: AvailabilityInfo, text: string): Promise<void> {
+    const dueAt = this.dueFor(info, new Date());
+    const now = new Date();
+
+    const existing = await this.db.pendingReplies.findOne({
+      userId,
+      status: { $in: ['queued' as const, 'processing' as const] },
+    });
+
+    if (existing) {
+      const keepDue = existing.dueAt < dueAt ? existing.dueAt : dueAt;
+      await this.db.pendingReplies.updateOne(
+        { _id: existing._id },
+        {
+          $push: { texts: text },
+          $set: {
+            lastMessageAt: now,
+            dueAt: keepDue,
+            updatedAt: now,
+            // info terbaru (mis. agenda ganti lebih panjang) tetap dicatat
+            reason: info.reason === 'bebas' ? existing.reason : info.status,
+            activityTitle:
+              info.activity?.title || existing.activityTitle,
+          },
+        }
+      );
+      return;
+    }
+
+    await this.db.pendingReplies.insertOne({
+      userId,
+      reason: info.status,
+      activityTitle: info.activity?.title,
+      texts: [text],
+      queuedAt: now,
+      lastMessageAt: now,
+      dueAt,
+      status: 'queued',
+      createdAt: now,
+      updatedAt: now,
+    });
+    console.log(
+      `🕒 [availability] pesan diantrekan (${info.status}${info.activity ? `: ${info.activity.title}` : ''}) — balas ${formatTimeInTz(dueAt)}`
+    );
+  }
+
+  /**
+   * Kuras antrean yang jatuh tempo. Kalau saat jatuh tempo dia TERNYATA
+   * sibuk lagi (agenda berikutnya) atau sudah tidur → antrean digeser,
+   * bukan dipaksa. `fire` memicu generasi balasan (gabungan semua pesan).
+   */
+  async processDue(
+    userId: string,
+    fire: (userId: string, texts: string[], lateContext: string) => Promise<boolean>
+  ): Promise<number> {
+    const doc = await this.db.pendingReplies.findOneAndUpdate(
+      { userId, status: 'queued' as const, dueAt: { $lte: new Date() } },
+      { $set: { status: 'processing' as const, updatedAt: new Date() } },
+      { sort: { dueAt: 1 }, returnDocument: 'after' }
+    );
+    const claimed: any = (doc as any)?.value !== undefined ? (doc as any).value : doc;
+    if (!claimed || !claimed._id) return 0;
+
+    const info = await this.checkNow(userId).catch(() => null);
+
+    // Masih ada agenda penting / sudah tidur → geser, jangan ganggu hidupnya.
+    if (info && (info.status === 'busy_hard' || info.status === 'asleep')) {
+      await this.db.pendingReplies.updateOne(
+        { _id: claimed._id },
+        {
+          $set: {
+            status: 'queued' as const,
+            dueAt: this.dueFor(info, new Date()),
+            reason: info.status,
+            activityTitle: info.activity?.title || claimed.activityTitle,
+            updatedAt: new Date(),
+          },
+        }
+      );
+      return 0;
+    }
+
+    const lateContext = this.lateContextFor(claimed, info);
+    let ok = false;
+    try {
+      ok = await fire(userId, claimed.texts || [], lateContext);
+    } catch (err) {
+      console.warn('availability fire error:', (err as Error)?.message || err);
+    }
+
+    await this.db.pendingReplies.updateOne(
+      { _id: claimed._id },
+      {
+        $set: ok
+          ? { status: 'done' as const, firedAt: new Date(), updatedAt: new Date() }
+          : {
+              // gagal kirim (bot mati?) → coba lagi tick berikutnya
+              status: 'queued' as const,
+              dueAt: new Date(Date.now() + 5 * 60_000),
+              updatedAt: new Date(),
+            },
+      }
+    );
+    return ok ? 1 : 0;
+  }
+
+  /** Status untuk UI dashboard. */
+  async statusFor(userId: string): Promise<
+    AvailabilityInfo & { queued: { count: number; dueAt?: Date } | null }
+  > {
+    const info = await this.checkNow(userId);
+    const pending = await this.db.pendingReplies.findOne({
+      userId,
+      status: { $in: ['queued' as const, 'processing' as const] },
+    });
+    return {
+      ...info,
+      queued: pending
+        ? { count: (pending.texts || []).length, dueAt: pending.dueAt }
+        : null,
+    };
+  }
+
+  /** Catatan sistem untuk turn balasan yang datang terlambat. */
+  lateContextFor(
+    claimed: { reason: string; activityTitle?: string; queuedAt: Date; texts: string[] },
+    info: AvailabilityInfo | null
+  ): string {
+    const now = new Date();
+    const jam = formatTimeInTz(now);
+    const n = (claimed.texts || []).length;
+    const plural = n > 1 ? `${n} pesan` : 'pesan';
+    const sejak = formatTimeInTz(new Date(claimed.queuedAt));
+
+    if (claimed.reason === 'asleep' || info?.status === 'asleep') {
+      return (
+        `[KONTEKS KEHIDUPAN — pesan user datang sekitar ${sejak} saat kamu sudah tidur. Sekarang jam ${jam}, kamu baru bangun dan baru buka HP. ` +
+        `Ada ${plural} yang belum kamu baca. WAJIB balas seperti orang yang baru bangun: sapa dulu dengan natural (masih senja/pagi), sebut singkat kalau kamu baru bangun/lihat HP, lalu tanggapi isi ${plural} itu. Jangan minta maaf berlebihan — orang pacaran biasa begini.]`
+      );
+    }
+
+    const what = claimed.activityTitle || 'aktivitasmu';
+    if (claimed.reason === 'busy_soft' || claimed.reason === 'agenda_soft') {
+      return (
+        `[KONTEKS KEHIDUPAN — kamu sedang/tadi ${what} (aktivitas santai) sehingga baru sempat baca HP sekarang (jam ${jam}). ${plural} user datang sekitar ${sejak}. ` +
+        `Balas natural: boleh singkat, boleh akui kamu lagi ${what}. Yang penting terasa seperti balasan yang datang beberapa menit kemudian, bukan instan.]`
+      );
+    }
+
+    return (
+      `[KONTEKS KEHIDUPAN — kamu BARU selesai ${what} (sekitar jam ${jam} ini) dan baru buka HP. ${plural} user datang selama kamu sibuk, sejak ${sejak}. ` +
+      `WAJIB balas seperti orang yang baru kelar ${what}: sampaikan singkat kamu baru selesai (cerita 1-2 kalimat maksimal, mis. rasanya, kejadian kecil), lalu tanggapi isi pesannya dengan sungguh-sungguh. Jangan minta maaf berlebihan — cukup "baru sempat bales" natural.]`
+    );
+  }
+
+  // ---------- internal ----------
+
+  private dueFor(info: AvailabilityInfo, now: Date): Date {
+    if (info.status === 'busy_hard' && info.activity) {
+      // selesai + jeda realistis kumpul barang / pamit guru les
+      const end = new Date(info.activity.endsAt).getTime();
+      return new Date(end + this.rand(2, 7) * 60_000);
+    }
+    if (info.status === 'busy_soft') {
+      // masih bisa distraksi tapi tidak instan: 10–30 menit
+      return new Date(now.getTime() + this.rand(10, 30) * 60_000);
+    }
+    if (info.status === 'asleep' && info.freeAt) {
+      // bangun + jeda cuci muka/buka HP
+      return new Date(new Date(info.freeAt).getTime() + this.rand(1, 12) * 60_000);
+    }
+    return new Date(now.getTime() + 60_000);
+  }
+
+  private async getTodaySchedule(userId: string): Promise<DailySchedule | null> {
+    const date = formatDateInTz(new Date(), env.timezone);
+    return this.db.schedules.findOne({ userId, date });
+  }
+
+  private isSleepTime(): boolean {
+    const nowMin = this.minutesNow();
+    const start = this.parseHHMM(env.quietHoursStart);
+    const end = this.parseHHMM(env.quietHoursEnd);
+    if (start === null || end === null) return false;
+    if (start === end) return false;
+    if (start > end) return nowMin >= start || nowMin < end; // lintas tengah malam
+    return nowMin >= start && nowMin < end;
+  }
+
+  private wakeTimeToday(): Date {
+    const date = formatDateInTz(new Date(), env.timezone);
+    const end = this.parseHHMM(env.quietHoursEnd);
+    const hh = end === null ? 6 : Math.floor(end / 60);
+    const mm = end === null ? 30 : end % 60;
+    const wake = zonedDateTime(date, `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`);
+    if (wake.getTime() <= Date.now()) {
+      // sudah lewat jam bangun hari ini (mis. sekarang 04:00, bangun 06:30) →
+      // wake hari ini masih depan; kalau sudah lewat, berarti besok.
+      const tomorrow = new Date(wake.getTime() + 24 * 60 * 60 * 1000);
+      return tomorrow;
+    }
+    return wake;
+  }
+
+  private minutesNow(): number {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: env.timezone,
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date());
+    const h = Number(parts.find((p) => p.type === 'hour')?.value || 0);
+    const m = Number(parts.find((p) => p.type === 'minute')?.value || 0);
+    return h * 60 + m;
+  }
+
+  private parseHHMM(s: string): number | null {
+    const m = /^(\d{1,2}):(\d{2})$/.exec((s || '').trim());
+    if (!m) return null;
+    return Number(m[1]) * 60 + Number(m[2]);
+  }
+
+  private rand(min: number, max: number): number {
+    return min + Math.floor(Math.random() * (max - min + 1));
+  }
+}

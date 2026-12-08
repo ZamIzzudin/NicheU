@@ -64,6 +64,14 @@ interface ArcData {
   activeEvents: ArcEvent[];
 }
 
+interface AvailabilityData {
+  status: 'free' | 'busy_soft' | 'busy_hard' | 'asleep';
+  reason: string;
+  activity?: { title: string; endsAt: string; flexible: boolean };
+  freeAt?: string;
+  queued: { count: number; dueAt?: string } | null;
+}
+
 const STATUS_STYLE: Record<string, string> = {
   planned: 'bg-sage-pale text-sage-deep',
   ongoing: 'bg-coral-pale text-coral',
@@ -113,6 +121,7 @@ export default function NisaCalendar() {
   const [selfState, setSelfState] = useState<SelfState | null>(null);
   const [upcoming, setUpcoming] = useState<CalOccurrence[]>([]);
   const [arc, setArc] = useState<ArcData | null>(null);
+  const [avail, setAvail] = useState<AvailabilityData | null>(null);
   const [form, setForm] = useState({
     title: '',
     category: 'sosial',
@@ -149,6 +158,8 @@ export default function NisaCalendar() {
       setSelfState(res.data.selfState || null);
       const arcRes = await axios.get('/api/life/arc');
       setArc(arcRes.data || null);
+      const avRes = await axios.get('/api/availability').catch(() => null);
+      if (avRes) setAvail(avRes.data || null);
     } catch (e: any) {
       console.error(e);
     }
@@ -403,6 +414,43 @@ export default function NisaCalendar() {
 
           <div className="card p-5">
             <h3 className="mb-3 font-display text-lg font-bold text-brown">🎭 Peristiwa &amp; Arc</h3>
+            {avail ? (
+              <div
+                className={`mb-3 flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium ${
+                  avail.status === "busy_hard"
+                    ? "bg-coral-pale text-coral"
+                    : avail.status === "busy_soft"
+                      ? "bg-mustard-pale text-[#8A5B0E]"
+                      : avail.status === "asleep"
+                        ? "bg-cream-deep text-ink-soft"
+                        : "bg-sage-pale text-sage-deep"
+                }`}
+                title={avail.reason}
+              >
+                <span>
+                  {avail.status === "busy_hard" ? "🔴" : avail.status === "busy_soft" ? "🟡" : avail.status === "asleep" ? "😴" : "🟢"}
+                </span>
+                <span className="flex-1">
+                  {avail.status === "free"
+                    ? "Nisa bebas — balasannya cepat"
+                    : avail.status === "asleep"
+                      ? "Nisa tidur — pesan dibalas saat bangun"
+                      : avail.status === "busy_hard"
+                        ? `Tidak membalas: ${avail.activity?.title || "agenda penting"}${avail.freeAt ? " — s/d ${hhmm(avail.freeAt)}" : ""}`
+                        : `Lambat bales: ${avail.activity?.title || "sedang sibuk santai"}`}
+                </span>
+                {avail.queued && avail.queued.count > 0 ? (
+                  <span
+                    className="pill-tag bg-white/60"
+                    title={`Pesan menunggu di antrean${avail.queued.dueAt ? " — dibalas ~${hhmm(avail.queued.dueAt)}" : ""}`}
+                  >
+                    ✉️ {avail.queued.count} menunggu
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
+
 
             {arc?.milestones?.length ? (
               <div className="mb-4 space-y-1.5">
@@ -552,7 +600,7 @@ export default function NisaCalendar() {
                     checked={form.fixed}
                     onChange={(e) => setForm({ ...form, fixed: e.target.checked })}
                   />
-                  Terkunci (tidak bisa digeser jadwal harian)
+                  Terkunci (tak bisa digeser — selama agenda ini Nisa TIDAK membalas chat)
                 </label>
                 <label className="flex items-center gap-1.5">
                   <input
@@ -562,6 +610,10 @@ export default function NisaCalendar() {
                   />
                   Belum pasti
                 </label>
+              </div>
+              <div className="text-[11px] leading-relaxed text-ink-soft">
+                Agenda terkunci → pesanmu diantrekan &amp; dibalas setelah selesai ("baru kelar les...").
+                Agenda fleksibel (bisa digeser) → dibalas 10–30 menit kemudian.
               </div>
               <button
                 onClick={addAgenda}

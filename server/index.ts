@@ -16,6 +16,7 @@ import { UserStateService } from './domain/state/service';
 import { AgendaService } from './domain/agenda/service';
 import { TopicService } from './domain/topics/service';
 import { DramaService } from './domain/drama/service';
+import { AvailabilityService } from './domain/availability/service';
 import { WhatsAppBot } from './integrations/whatsapp/bot';
 import { JobScheduler } from './jobs/scheduler';
 import { createApiRouter } from './routes/api';
@@ -47,6 +48,7 @@ async function main() {
   const topicService = new TopicService(db, client, agendaService);
   const moodService = new MoodService(db, client);
   const dramaService = new DramaService(db, moodService);
+  const availabilityService = new AvailabilityService(db);
   const scheduleService = new ScheduleService(db, client, agendaService, memoryService);
   const conversationService = new ConversationService(db, client, memoryService);
   const reminderService = new ReminderService(db, client);
@@ -62,7 +64,8 @@ async function main() {
     memoryService,
     userStateService,
     topicService,
-    dramaService
+    dramaService,
+    availabilityService
   );
   await proactiveService.init();
   console.log('✓ Proactive service ready\n');
@@ -108,7 +111,8 @@ async function main() {
       userStateService,
       agendaService,
       topicService,
-      dramaService
+      dramaService,
+      availabilityService
     );
     await whatsappBot.start();
     console.log('✓ WhatsApp bot started\n');
@@ -155,7 +159,14 @@ async function main() {
     () => env.authorizedPhone.replace(/\D/g, ''),
     agendaService,
     topicService,
-    dramaService
+    dramaService,
+    availabilityService,
+    // Antrean balasan diproses lewat pipeline bot lengkap (pamit, mood,
+    // drama, tools) — hanya jika WhatsApp aktif; tanpa WA tidak ada yang
+    // mengirim, jadi antrean dibiarkan menunggu.
+    whatsappBot
+      ? (userId, texts, lateContext) => whatsappBot.processQueuedReply(userId, texts, lateContext)
+      : undefined
   );
   scheduler.start();
 
@@ -179,6 +190,7 @@ async function main() {
       agendaService,
       topicService,
       dramaService,
+      availabilityService,
     });
   app.use('/api', router);
 

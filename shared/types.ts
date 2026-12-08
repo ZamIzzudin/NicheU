@@ -335,6 +335,43 @@ export interface RecurringAgendaSpec {
 /** Agenda masa depan milik NISA sendiri (bukan milik user).
  *  Bisa one-off (konser, lembur, liburan) atau berulang (les tiap rabu
  *  selama 3 bulan). Event fixed WAJIB dihormati generator jadwal harian. */
+/** Antrean balasan saat Nisa sedang TIDAK tersedia (agenda penting /
+ *  agenda santai / tidur). Dikuras scheduler begitu dia "senggang". */
+export interface PendingReply {
+  _id?: string;
+  userId: string;
+  /** Kenapa dibuatkan antrean (status ketersediaan saat itu). */
+  reason: AvailabilityStatus;
+  /** Judul aktivitas yang menyibukkan (jika agenda). */
+  activityTitle?: string;
+  /** Pesan-pesan user yang menumpuk selama dia sibuk — dibalas
+   *  sekaligus (digabung) saat antrean diproses. */
+  texts: string[];
+  queuedAt: Date;
+  lastMessageAt: Date;
+  dueAt: Date;
+  status: 'queued' | 'processing' | 'done' | 'cancelled';
+  firedAt?: Date;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+export type AvailabilityStatus = 'free' | 'busy_soft' | 'busy_hard' | 'asleep';
+
+export interface AvailabilityInfo {
+  status: AvailabilityStatus;
+  /** Aktivitas yang sedang berlangsung (untuk busy_soft/busy_hard). */
+  activity?: {
+    id: string;
+    title: string;
+    endsAt: Date;
+    flexible: boolean;
+  };
+  /** Kapan dia "senggang" lagi (perkiraan). */
+  freeAt?: Date;
+  reason: string;
+}
+
 export interface AgendaEvent {
   _id?: string;
   userId: string;

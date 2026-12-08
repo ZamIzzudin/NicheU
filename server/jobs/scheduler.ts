@@ -10,6 +10,7 @@ import { BotService } from '../domain/bots/service';
 import { AgendaService } from '../domain/agenda/service';
 import { TopicService } from '../domain/topics/service';
 import { DramaService } from '../domain/drama/service';
+import { AvailabilityService } from '../domain/availability/service';
 import { formatDateInTz } from '../utils/time';
 
 export class JobScheduler {
@@ -29,7 +30,13 @@ export class JobScheduler {
     private getActiveUserId: () => string | null,
     private agendaService?: AgendaService,
     private topicService?: TopicService,
-    private dramaService?: DramaService
+    private dramaService?: DramaService,
+    private availabilityService?: AvailabilityService,
+    private firePendingReply?: (
+      userId: string,
+      texts: string[],
+      lateContext: string
+    ) => Promise<boolean>
   ) {}
 
   start() {
@@ -91,6 +98,15 @@ export class JobScheduler {
         await this.dramaService.dailyRoll(userId, persona, schedule).catch(() => null);
         const resolvedN = await this.dramaService.sweep(userId).catch(() => 0);
         if (resolvedN > 0) console.log(`🎭 ${resolvedN} peristiwa hidup terselesaikan`);
+      }
+
+      // KEHIDUPAN NYATA: antrean balasan yang jatuh tempo — Nisa baru
+      // sempat membaca pesan yang datang saat dia les/santai/tidur.
+      if (this.availabilityService && this.firePendingReply) {
+        const fired = await this.availabilityService
+          .processDue(userId, this.firePendingReply)
+          .catch(() => 0);
+        if (fired > 0) console.log('🕒 Antrean balasan dibalas (dia baru senggang)');
       }
 
       if (typeof this.sendMessage === 'function') {

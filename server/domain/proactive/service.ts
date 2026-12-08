@@ -26,7 +26,8 @@ export class ProactiveService {
     private memoryService?: MemoryService,
     private userStateService?: UserStateService,
     private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> },
-    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void> }
+    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void> },
+    private availabilityService?: { checkNow: (userId: string) => Promise<{ status: string; reason: string; freeAt?: Date; activity?: { title: string; endsAt: Date } }> }
   ) {}
 
   async init(): Promise<void> {
@@ -273,6 +274,25 @@ export class ProactiveService {
           await this.db.proactive.updateOne(
             { _id: (claimed as any)._id },
             { $set: { status: 'cancelled', error: 'dedup-topic-already-sent' } }
+          );
+          return 0;
+        }
+      }
+
+      // KEHIDUPAN NYATA: dia sedang les/meeting/tidur? Jangan kirim kabar
+      // sekarang — geser sampai dia senggang (dia tidak akan sms dari kelas les).
+      if (this.availabilityService) {
+        const avail = await this.availabilityService.checkNow(userId).catch(() => null);
+        if (avail && (avail.status === 'busy_hard' || avail.status === 'asleep')) {
+          const freeAt = avail.freeAt
+            ? new Date(new Date(avail.freeAt).getTime() + (2 + Math.floor(Math.random() * 4)) * 60_000)
+            : new Date(Date.now() + 20 * 60_000);
+          await this.db.proactive.updateOne(
+            { _id: (claimed as any)._id },
+            { $set: { status: 'pending' as any, dueAt: freeAt } }
+          );
+          console.log(
+            `🕒 Proactive [${claimed.type}] digeser — Nisa ${avail.reason}`
           );
           return 0;
         }

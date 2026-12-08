@@ -8,6 +8,7 @@ import {
   DailySchedule,
   LifeEvent,
   Memory,
+  PendingReply,
   PersonaProfile,
   ProactiveMessage,
   Reminder,
@@ -40,6 +41,7 @@ export class Database {
   selfStates!: Collection<SelfState>;
   topics!: Collection<TopicEntry>;
   lifeEvents!: Collection<LifeEvent>;
+  pendingReplies!: Collection<PendingReply>;
 
   constructor(uri = env.mongodbUri) {
     this.client = new MongoClient(uri);
@@ -66,6 +68,7 @@ export class Database {
     this.selfStates = this.db.collection<SelfState>('self_states');
     this.topics = this.db.collection<TopicEntry>('topics');
     this.lifeEvents = this.db.collection<LifeEvent>('life_events');
+    this.pendingReplies = this.db.collection<PendingReply>('pending_replies');
 
     await Promise.all([
       this.memories.createIndex({ userId: 1, createdAt: -1 }),
@@ -77,6 +80,7 @@ export class Database {
       this.topics.createIndex({ userId: 1, createdAt: -1 }),
       this.lifeEvents.createIndex({ userId: 1, status: 1, triggerAt: -1 }),
       this.lifeEvents.createIndex({ userId: 1, dedupKey: 1 }, { sparse: true }),
+      this.pendingReplies.createIndex({ userId: 1, status: 1, dueAt: 1 }),
       this.tools.createIndex({ name: 1 }, { unique: true }),
       this.tools.createIndex({ enabled: 1 }),
       this.toolExecutions.createIndex({ toolId: 1, timestamp: -1 }),

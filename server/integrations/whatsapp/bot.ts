@@ -69,6 +69,7 @@ import { UserStateService } from '../../domain/state/service';
 import { AgendaService } from '../../domain/agenda/service';
 import { TopicService } from '../../domain/topics/service';
 import { DramaService } from '../../domain/drama/service';
+import { AvailabilityService } from '../../domain/availability/service';
 import { sanitizeEmojis } from '../../utils/emoji';
 import { env } from '../../config/env';
 import { extractDocumentText } from '../../utils/documents';
@@ -153,7 +154,8 @@ export class WhatsAppBot {
     private userStateService?: UserStateService,
     private agendaService?: AgendaService,
     private topicsService?: TopicService,
-    private dramaService?: DramaService
+    private dramaService?: DramaService,
+    private availabilityService?: AvailabilityService
   ) {}
 
   async start(): Promise<void> {
@@ -270,11 +272,14 @@ export class WhatsAppBot {
     if (!this.socket || this.connectionStatus !== 'connected') {
       throw new Error('WhatsApp not connected');
     }
+    await this.sendTextBubbles(this.jidFor(userId), text);
+  }
+
+  /** JID chat user (LID bila dikenal — WhatsApp modern 1:1 sering @lid). */
+  private jidFor(userId: string): string {
     const normalized = userId.replace(/\D/g, '');
-    // Prefer known LID chat jid if we learned it from inbound messages
     const lid = this.phoneToLid.get(normalized);
-    const jid = lid ? `${lid}@lid` : `${normalized}@s.whatsapp.net`;
-    await this.sendTextBubbles(jid, text);
+    return lid ? `${lid}@lid` : `${normalized}@s.whatsapp.net`;
   }
 
   /**
@@ -1324,12 +1329,32 @@ export class WhatsAppBot {
   }
 
 
+  /**
+   * Proses antrean balasan (pesan yang datang saat Nisa sibuk/tidur).
+   * Dipanggil scheduler begitu antrean jatuh tempo & dia senggang:
+   * semua pesan menumpuk digabung jadi satu turn user + konteks keterlambatan
+   * ("baru kelar les", "baru bangun") — pipeline persis balasan normal.
+   */
+  async processQueuedReply(
+    userId: string,
+    texts: string[],
+    lateContext: string
+  ): Promise<boolean> {
+    if (!texts.length) return true;
+    const jid = this.jidFor(userId);
+    const text = texts.join('\n');
+    console.log(`🕒 Memproses antrean balasan (${texts.length} pesan menumpuk)`);
+    await this.processMessage(jid, userId, text, [], null, { lateContext });
+    return true;
+  }
+
   private async processMessage(
     from: string,
     userId: string,
     text: string,
     messageRefs: MessageRef[] = [],
-    fallbackQuote: MessageRef | null = null
+    fallbackQuote: MessageRef | null = null,
+    opts: { lateContext?: string } = {}
   ): Promise<void> {
     const onboarded = await this.personaService.isOnboarded(userId);
     if (!onboarded) {
@@ -1365,6 +1390,23 @@ export class WhatsAppBot {
       persona,
       mood.current.label
     );
+
+    // ---- KEHIDUPAN NYATA: Nisa bukan API yang selalu membalas instan. ----
+    // Sedang agenda penting (les/meeting/konser) → TIDAK membalas sampai
+    // selesai; agenda santai → balas 10–30 menit lagi; jam tidur → besok
+    // pagi. Pesan menumpuk di antrean & dibalas sekaligus saat dia senggang.
+    if (this.availabilityService) {
+      const avail = await this.availabilityService
+        .checkNow(userId, schedule)
+        .catch(() => null);
+      if (avail && avail.status !== 'free') {
+        await this.availabilityService.queueReply(userId, avail, text);
+        console.log(
+          `🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan (${avail.status === 'busy_hard' ? 'dibalas setelah selesai' : 'dibalas belakangan'}).`
+        );
+        return;
+      }
+    }
 
     // Skip realtime memory extract for pure reminder intents (avoid polluting long-term memory)
     const isReminderIntent =
@@ -1513,6 +1555,12 @@ export class WhatsAppBot {
         '- Saat memilih diam/react-only tapi ada topik yang layak disusul nanti, panggil tool create_followup (bukan untuk ack kosong).\n' +
         '- JADWALMU: kalau user bertanya ketersediaanmu ("kamu kosong nggak malam ini?", "besok bisa call?"), cek jadwalmu (konteks jadwal hari ini / tool get_my_schedule) — aktivitas berlabel [penting] sulit digeser, [fleksibel] bisa. Jawab realistis seperti manusia: kadang bisa, kadang ada agenda, jangan selalu tersedia.',
     });
+
+    // Konteks keterlambatan hidup: balasan ini datang SETELAH agenda/tidur —
+    // balas seperti orang yang baru sempat buka HP, bukan asisten instan.
+    if (opts.lateContext) {
+      turnHistory.push({ role: 'system', content: opts.lateContext });
+    }
 
     // Menu reply-quote: AGENT yang memilih pesan user mana yang di-quote
     // (pilihan semantik). Ditempel di AKHIR user turn — posisi paling kuat

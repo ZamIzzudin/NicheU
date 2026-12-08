@@ -354,6 +354,37 @@ Persona: ${persona ? JSON.stringify({
       });
     }
 
+    // Pamit sebelum agenda PENTING dimulai — "aku les dulu ya sayangg",
+    // dikirim 3-8 menit sebelum mulai. Hanya aktivitas [penting] yang
+    // cukup panjang (>=30 menit) supaya tidak berisik.
+    const fixed = schedule.activities
+      .filter((a) => a.flexible === false)
+      .filter(
+        (a) => new Date(a.endAt).getTime() - new Date(a.startAt).getTime() >= 30 * 60_000
+      )
+      .slice(0, 4);
+    for (const activity of fixed) {
+      docs.push({
+        userId,
+        type: 'activity_start',
+        dueAt: new Date(
+          new Date(activity.startAt).getTime() -
+            (3 + Math.floor(Math.random() * 6)) * 60_000
+        ),
+        payload: {
+          activityId: activity.id,
+          activityTitle: activity.title,
+          textHint: `Mau mulai ${activity.title} (jam ${formatTimeInTz(
+            new Date(activity.startAt)
+          )}-${formatTimeInTz(new Date(activity.endAt))}) — pamit singkat & hangat ke user, sebut kira-kira sampai jam ${formatTimeInTz(
+            new Date(activity.endAt)
+          )} baru bisa balas-bales lagi.`,
+        },
+        status: 'pending',
+        createdAt: new Date(),
+      });
+    }
+
     // Pick up to 3 "notable" activities for end notifications only (less noisy)
     const notables = [...schedule.activities]
       .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())

@@ -14,6 +14,7 @@ import { BotService } from '../domain/bots/service';
 import { AgendaService } from '../domain/agenda/service';
 import { TopicService } from '../domain/topics/service';
 import { DramaService } from '../domain/drama/service';
+import { AvailabilityService } from '../domain/availability/service';
 import { WhatsAppBot } from '../integrations/whatsapp/bot';
 import { Client } from '../core/client';
 import { Memory, MoodLabel } from '../../shared/types';
@@ -35,6 +36,7 @@ export function createApiRouter(deps: {
   agendaService: AgendaService;
   topicService: TopicService;
   dramaService: DramaService;
+  availabilityService?: AvailabilityService;
 }): Router {
   const router = Router();
   const {
@@ -53,6 +55,7 @@ export function createApiRouter(deps: {
     agendaService,
     topicService,
     dramaService,
+    availabilityService,
   } = deps;
 
   // Must match WhatsApp bot storage key (digits-only AUTHORIZED_PHONE)
@@ -789,6 +792,15 @@ export function createApiRouter(deps: {
         return;
       }
       res.json({ success: true, event: ev });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  router.get('/availability', async (_req, res) => {
+    try {
+      if (!availabilityService) return res.json({ status: 'free', reason: 'unknown', queued: null });
+      res.json(await availabilityService.statusFor(userId()));
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });
     }
