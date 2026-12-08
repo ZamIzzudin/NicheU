@@ -14,14 +14,16 @@ import {
   X,
   Sun,
   Moon,
+  Activity,
 } from 'lucide-react';
 
-export type Tab = 'whatsapp' | 'persona' | 'mood' | 'schedule' | 'memori' | 'tools';
+export type Tab = 'whatsapp' | 'persona' | 'mood' | 'denyut' | 'schedule' | 'memori' | 'tools';
 
 export const NAV_ITEMS: Array<{ id: Tab; label: string; icon: typeof MessageCircle }> = [
   { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
   { id: 'persona', label: 'Persona', icon: UserRound },
   { id: 'mood', label: 'Mood', icon: Heart },
+  { id: 'denyut', label: 'Denyut & Arc', icon: Activity },
   { id: 'schedule', label: 'Kalender', icon: CalendarDays },
   { id: 'memori', label: 'Memori', icon: Brain },
   { id: 'tools', label: 'Tools', icon: Wrench },

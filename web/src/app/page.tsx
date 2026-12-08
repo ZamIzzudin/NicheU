@@ -6,7 +6,6 @@ import {
   Tool,
   ToolExecution,
   PersonaProfile,
-  DailySchedule,
   DailyMood,
   MoodLabel,
   MoodSnapshot,
@@ -15,9 +14,11 @@ import {
 } from '../../../shared/types';
 import WhatsAppStatus from '../components/WhatsAppStatus';
 import NisaCalendar from '../components/NisaCalendar';
+import DenyutPanel from '../components/DenyutPanel';
 import MemoryGraph from '../components/MemoryGraph';
 import AppShell, { type Tab } from '../components/AppShell';
-import { Search, Plus, X } from 'lucide-react';
+import Modal from '../components/Modal';
+import { Search, Plus } from 'lucide-react';
 
 const MOOD_LABELS: MoodLabel[] = [
   'ceria',
@@ -32,13 +33,6 @@ const MOOD_LABELS: MoodLabel[] = [
   'kesal',
 ];
 
-const STATUS_STYLE: Record<string, string> = {
-  planned: 'bg-sage-pale text-sage-deep',
-  ongoing: 'bg-coral-pale text-coral',
-  done: 'bg-mustard-pale text-mustard-ink',
-  skipped: 'bg-cream-deep text-ink-soft',
-};
-
 export default function Home() {
   const [tab, setTab] = useState<Tab>('whatsapp');
 
@@ -47,12 +41,8 @@ export default function Home() {
       {tab === 'whatsapp' && <WhatsAppStatus />}
       {tab === 'persona' && <PersonaPanel />}
       {tab === 'mood' && <MoodPanel />}
-      {tab === 'schedule' && (
-        <>
-          <NisaCalendar />
-          <SchedulePanel />
-        </>
-      )}
+      {tab === 'denyut' && <DenyutPanel />}
+      {tab === 'schedule' && <NisaCalendar />}
       {tab === 'memori' && <MemoryPanel />}
       {tab === 'tools' && <ToolsPanel />}
     </AppShell>
@@ -364,74 +354,6 @@ function PersonaPanel() {
         </div>
       )}
     </Card>
-  );
-}
-
-/* ============================== SCHEDULE ============================== */
-
-function SchedulePanel() {
-  const [schedule, setSchedule] = useState<DailySchedule | null>(null);
-  const [context, setContext] = useState('');
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    axios
-      .get('/api/schedule/today')
-      .then((res) => {
-        setSchedule(res.data.schedule);
-        setContext(res.data.context || '');
-      })
-      .catch(console.error)
-      .finally(() => setLoading(false));
-  }, []);
-
-  if (loading) return <Card>Loading schedule...</Card>;
-  if (!schedule) return <Card>Belum ada jadwal. Onboard persona dulu via WhatsApp.</Card>;
-
-  return (
-    <div className="space-y-6">
-      <Card className="!p-6">
-        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-          <h2 className="font-display text-2xl font-bold text-brown">Jadwal {schedule.date}</h2>
-          <span className="pill-tag bg-sage-pale text-sage-deep">{schedule.moodLabel || 'hari'}</span>
-        </div>
-        <p className="mb-5 text-ink-soft">{schedule.summary}</p>
-        <div className="space-y-2.5">
-          {schedule.activities?.map((a) => (
-            <div
-              key={a.id}
-              className="flex items-start justify-between gap-3 rounded-md bg-cream px-4 py-3"
-            >
-              <div>
-                <div className="font-semibold text-brown">{a.title}</div>
-                {a.description ? (
-                  <div className="text-sm text-ink-soft">{a.description}</div>
-                ) : null}
-              </div>
-              <div className="flex shrink-0 flex-col items-end gap-1.5">
-                <span className="text-xs whitespace-nowrap text-ink-soft">
-                  {new Date(a.startAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                  {' - '}
-                  {new Date(a.endAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
-                <span className={`pill-tag ${STATUS_STYLE[a.status] || 'bg-cream-deep text-ink-soft'}`}>
-                  {a.status}
-                </span>
-              </div>
-            </div>
-          ))}
-        </div>
-      </Card>
-      <Card>
-        <div className="mb-2 flex items-center justify-between">
-          <h3 className="font-display text-lg font-bold text-brown">Context text</h3>
-          <span className="pill-tag bg-sage-pale text-sage-deep">prompt</span>
-        </div>
-        <pre className="max-h-80 overflow-auto whitespace-pre-wrap rounded-md bg-cream p-4 text-xs text-ink-soft">
-          {context}
-        </pre>
-      </Card>
-    </div>
   );
 }
 
@@ -1015,30 +937,6 @@ function StatCard({
       <div>
         <div className="font-display text-5xl font-extrabold">{value}</div>
         <div className="text-[13px] opacity-80">Niche Daily</div>
-      </div>
-    </div>
-  );
-}
-
-function Modal({
-  title,
-  children,
-  onClose,
-}: {
-  title: string;
-  children: React.ReactNode;
-  onClose: () => void;
-}) {
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-brown/40 p-4">
-      <div className="card-xl max-h-[90vh] w-full max-w-2xl overflow-y-auto">
-        <div className="sticky top-0 flex items-center justify-between border-b border-ink/10 bg-paper p-5">
-          <h2 className="font-display text-xl font-bold text-brown">{title}</h2>
-          <button onClick={onClose} className="icon-btn !h-10 !w-10" aria-label="Tutup">
-            <X size={20} />
-          </button>
-        </div>
-        <div className="p-5">{children}</div>
       </div>
     </div>
   );
