@@ -2,6 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
+import {
+  BookOpen,
+  Music,
+  Sun,
+  Briefcase,
+  TrainFront,
+  Palmtree,
+  Coffee,
+  Laptop,
+  Pin,
+  Drama,
+  Activity,
+  Users,
+  Moon,
+  X,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 
 interface CalActivity {
   id: string;
@@ -96,21 +114,26 @@ interface AvailabilityData {
 const STATUS_STYLE: Record<string, string> = {
   planned: 'bg-sage-pale text-sage-deep',
   ongoing: 'bg-coral-pale text-coral',
-  done: 'bg-mustard-pale text-[#8A5B0E]',
+  done: 'bg-mustard-pale text-mustard-ink',
   skipped: 'bg-cream-deep text-ink-soft',
 };
 
-const CATEGORY_META: Record<string, { emoji: string; label: string }> = {
-  les: { emoji: '📚', label: 'Les' },
-  konser: { emoji: '🎸', label: 'Konser' },
-  liburan: { emoji: '🏖️', label: 'Liburan' },
-  lembur: { emoji: '💼', label: 'Lembur' },
-  pulang_kampung: { emoji: '🚂', label: 'Pulang kampung' },
-  cuti: { emoji: '🌴', label: 'Cuti' },
-  sosial: { emoji: '☕', label: 'Sosial' },
-  kerja: { emoji: '💻', label: 'Kerja' },
-  lainnya: { emoji: '📌', label: 'Lainnya' },
+const CATEGORY_META: Record<string, { label: string; icon: typeof BookOpen }> = {
+  les: { label: 'Les', icon: BookOpen },
+  konser: { label: 'Konser', icon: Music },
+  liburan: { label: 'Liburan', icon: Sun },
+  lembur: { label: 'Lembur', icon: Briefcase },
+  pulang_kampung: { label: 'Pulang kampung', icon: TrainFront },
+  cuti: { label: 'Cuti', icon: Palmtree },
+  sosial: { label: 'Sosial', icon: Coffee },
+  kerja: { label: 'Kerja', icon: Laptop },
+  lainnya: { label: 'Lainnya', icon: Pin },
 };
+
+function CatIcon({ category, size = 13 }: { category?: string; size?: number }) {
+  const I = (CATEGORY_META[category || ''] || CATEGORY_META.lainnya).icon;
+  return <I size={size} strokeWidth={2} className="mr-1 inline shrink-0 align-[-2px]" />;
+}
 
 const DAY_NAMES = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
 const MONTH_NAMES = [
@@ -333,7 +356,7 @@ export default function NisaCalendar() {
                     } ${isToday ? 'ring-2 ring-mustard' : ''}`}
                   >
                     <div className="flex items-center justify-between">
-                      <span className={`text-xs font-bold ${isToday ? 'text-[#8A5B0E]' : 'text-brown'}`}>
+                      <span className={`text-xs font-bold ${isToday ? 'text-mustard-ink' : 'text-brown'}`}>
                         {Number(c.date.slice(-2))}
                       </span>
                       {mood ? <span className="text-sm">{mood.emoji}</span> : null}
@@ -345,11 +368,11 @@ export default function NisaCalendar() {
                           className={`truncate rounded px-1 text-[10px] font-semibold ${
                             o.tentative
                               ? 'bg-cream-deep text-ink-soft'
-                              : 'bg-[#ede9fe] text-[#5b21b6]'
+                              : 'bg-lavender-pale text-lavender-ink'
                           }`}
                           title={`${o.title}${o.tentative ? ' (belum pasti)' : ''}`}
                         >
-                          {CATEGORY_META[o.category]?.emoji || '📌'} {o.title}
+                          <CatIcon category={o.category} />{o.title}
                         </div>
                       ))}
                       {sched
@@ -378,9 +401,9 @@ export default function NisaCalendar() {
             {loading ? <div className="mt-3 text-xs text-ink-soft">Memuat…</div> : null}
 
             <div className="mt-3 flex flex-wrap gap-2 text-[10px] text-ink-soft">
-              <span className="pill-tag bg-[#ede9fe] text-[#5b21b6]">agenda terkunci</span>
+              <span className="pill-tag bg-lavender-pale text-lavender-ink">agenda terkunci</span>
               <span className="pill-tag bg-cream-deep">belum pasti</span>
-              <span className="pill-tag bg-mustard-pale text-[#8A5B0E]">cincin = hari ini</span>
+              <span className="pill-tag bg-mustard-pale text-mustard-ink">cincin = hari ini</span>
               <span>emoji = mood hari itu</span>
             </div>
           </div>
@@ -393,7 +416,7 @@ export default function NisaCalendar() {
               <h3 className="font-display text-lg font-bold text-brown">Kehidupan Nisa</h3>
               {selfState ? (
                 <span className="pill-tag bg-sage-pale text-sage-deep" title="Kuota cuti kerja tahun ini">
-                  🌴 cuti {selfState.cutiDaysLeft}/{selfState.cutiTotal}
+                  cuti {selfState.cutiDaysLeft}/{selfState.cutiTotal}
                 </span>
               ) : null}
             </div>
@@ -405,10 +428,10 @@ export default function NisaCalendar() {
                   <div key={i} className="rounded-md bg-cream px-3 py-2">
                     <div className="flex items-start justify-between gap-2">
                       <div>
-                        <span className="mr-1">{CATEGORY_META[o.category]?.emoji || '📌'}</span>
+                        <span className="mr-1 inline-flex shrink-0"><CatIcon category={o.category} size={14} /></span>
                         <span className="text-sm font-semibold text-brown">{o.title}</span>
                         {o.recurring ? (
-                          <span className="ml-1 pill-tag bg-[#ede9fe] text-[#5b21b6]">rutin</span>
+                          <span className="ml-1 pill-tag bg-lavender-pale text-lavender-ink">rutin</span>
                         ) : null}
                         {o.tentative ? (
                           <span className="ml-1 pill-tag bg-cream-deep text-ink-soft">belum pasti</span>
@@ -437,14 +460,14 @@ export default function NisaCalendar() {
           </div>
 
           <div className="card p-5">
-            <h3 className="mb-3 font-display text-lg font-bold text-brown">🎭 Peristiwa &amp; Arc</h3>
+            <h3 className="mb-3 flex items-center gap-2 font-display text-lg font-bold text-brown"><Drama size={18} /> Peristiwa &amp; Arc</h3>
             {avail ? (
               <div
                 className={`mb-3 flex items-center gap-2 rounded-md px-3 py-2 text-xs font-medium ${
                   avail.status === "busy_hard"
                     ? "bg-coral-pale text-coral"
                     : avail.status === "busy_soft"
-                      ? "bg-mustard-pale text-[#8A5B0E]"
+                      ? "bg-mustard-pale text-mustard-ink"
                       : avail.status === "asleep"
                         ? "bg-cream-deep text-ink-soft"
                         : "bg-sage-pale text-sage-deep"
@@ -452,7 +475,9 @@ export default function NisaCalendar() {
                 title={avail.reason}
               >
                 <span>
-                  {avail.status === "busy_hard" ? "🔴" : avail.status === "busy_soft" ? "🟡" : avail.status === "asleep" ? "😴" : "🟢"}
+                  {avail.status === "asleep" ? <Moon size={13} /> : (
+                  <span className={`h-2 w-2 rounded-full ${avail.status === "busy_hard" ? "bg-coral" : avail.status === "busy_soft" ? "bg-mustard" : "bg-sage-deep"}`} />
+                )}
                 </span>
                 <span className="flex-1">
                   {avail.status === "free"
@@ -468,7 +493,7 @@ export default function NisaCalendar() {
                     className="pill-tag bg-white/60"
                     title={`Pesan menunggu di antrean${avail.queued.dueAt ? " — dibalas ~${hhmm(avail.queued.dueAt)}" : ""}`}
                   >
-                    ✉️ {avail.queued.count} menunggu
+                    {avail.queued.count} menunggu
                   </span>
                 ) : null}
               </div>
@@ -485,7 +510,7 @@ export default function NisaCalendar() {
                       m.daysLeft <= 90
                         ? 'bg-coral-pale text-coral'
                         : m.kind === 'deadline'
-                          ? 'bg-mustard-pale text-[#8A5B0E]'
+                          ? 'bg-mustard-pale text-mustard-ink'
                           : 'bg-sage-pale text-sage-deep'
                     }`}
                     title={m.description}
@@ -502,14 +527,14 @@ export default function NisaCalendar() {
             {arc?.les ? (
               <div className="mb-4">
                 <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="font-semibold text-brown">📚 Les Inggris</span>
+                  <span className="font-semibold text-brown">Les Inggris</span>
                   <span className="text-ink-soft">
                     {arc.les.sessionsDone}/{arc.les.totalSessions} sesi
                   </span>
                 </div>
                 <div className="h-2 overflow-hidden rounded-full bg-cream-deep">
                   <div
-                    className="h-full rounded-full bg-[#8b5cf6] transition-all"
+                    className="h-full rounded-full bg-lavender transition-all"
                     style={{
                       width: `${Math.min(100, (arc.les.sessionsDone / arc.les.totalSessions) * 100)}%`,
                     }}
@@ -535,7 +560,7 @@ export default function NisaCalendar() {
                             ev.intensity === 'major'
                               ? 'bg-coral-pale text-coral'
                               : ev.intensity === 'medium'
-                                ? 'bg-mustard-pale text-[#8A5B0E]'
+                                ? 'bg-mustard-pale text-mustard-ink'
                                 : 'bg-sage-pale text-sage-deep'
                           }`}
                         >
@@ -543,7 +568,7 @@ export default function NisaCalendar() {
                         </span>
                         <span className="text-sm font-semibold text-brown">{ev.title}</span>
                         {ev.status === 'active' ? (
-                          <span className="ml-1 pill-tag bg-[#ede9fe] text-[#5b21b6]">diceritakan</span>
+                          <span className="ml-1 pill-tag bg-lavender-pale text-lavender-ink">diceritakan</span>
                         ) : null}
                         {ev.description ? (
                           <div className="mt-0.5 text-xs text-ink-soft">{ev.description}</div>
@@ -564,7 +589,7 @@ export default function NisaCalendar() {
           </div>
 
           <div className="card p-5">
-            <h3 className="mb-3 font-display text-lg font-bold text-brown">📊 Denyut Nisa (7 hari)</h3>
+            <h3 className="mb-3 flex items-center gap-2 font-display text-lg font-bold text-brown"><Activity size={18} /> Denyut Nisa (7 hari)</h3>
             {stats ? (
               <div className="space-y-2 text-xs">
                 <div className="grid grid-cols-2 gap-2">
@@ -602,11 +627,11 @@ export default function NisaCalendar() {
                   </div>
                 ) : null}
                 <div className="text-ink-soft">
-                  🧠 {stats.memories} memori jangka panjang · 🎭 {stats.lifeActive} peristiwa hidup
+                  {stats.memories} memori jangka panjang · {stats.lifeActive} peristiwa hidup
                 </div>
                 {stats.friends?.length ? (
                   <div className="space-y-1.5 pt-1">
-                    <div className="text-ink-soft">👥 Kehidupan temannya juga berjalan:</div>
+                    <div className="flex items-center gap-1.5 text-ink-soft"><Users size={13} /> Kehidupan temannya juga berjalan:</div>
                     {stats.friends.map((f) => (
                       <div
                         key={f.name}
@@ -662,7 +687,7 @@ export default function NisaCalendar() {
                 >
                   {Object.entries(CATEGORY_META).map(([k, v]) => (
                     <option key={k} value={k}>
-                      {v.emoji} {v.label}
+                      {v.label}
                     </option>
                   ))}
                 </select>
@@ -751,13 +776,13 @@ export default function NisaCalendar() {
               {selOcc.map((o, i) => (
                 <div
                   key={`occ-${i}`}
-                  className="flex items-start justify-between gap-3 rounded-md border border-[#ddd0f5] bg-[#f3eefc] px-4 py-3"
+                  className="flex items-start justify-between gap-3 rounded-md border border-lavender/30 bg-lavender-pale px-4 py-3"
                 >
                   <div>
                     <div className="font-semibold text-[#5b21b6]">
-                      {CATEGORY_META[o.category]?.emoji || '📌'} {o.title}
+                      <CatIcon category={o.category} />{o.title}
                       {o.recurring ? (
-                        <span className="ml-2 pill-tag bg-[#ede9fe] text-[#5b21b6]">rutin</span>
+                        <span className="ml-2 pill-tag bg-lavender-pale text-lavender-ink">rutin</span>
                       ) : null}
                     </div>
                     {o.description ? (
@@ -780,7 +805,7 @@ export default function NisaCalendar() {
                       <div className="text-sm text-ink-soft">{a.description}</div>
                     ) : null}
                     {a.flexible === false ? (
-                      <span className="mt-1 inline-block pill-tag bg-mustard-pale text-[#8A5B0E]">
+                      <span className="mt-1 inline-block pill-tag bg-mustard-pale text-mustard-ink">
                         penting
                       </span>
                     ) : a.flexible ? (

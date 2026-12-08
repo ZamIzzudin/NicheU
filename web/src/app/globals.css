@@ -3,24 +3,65 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ============ THEME TOKENS (RGB channels — alpha-friendly) ============ */
 :root {
-  --cream: #fbf3e7;
-  --cream-deep: #f3e7d4;
-  --paper: #fffdf9;
-  --ink: #3a2a1d;
-  --ink-soft: #6b5c4f;
-  --brown: #3e2b1e;
-  --sage-deep: #5e7a3e;
-  --line: rgba(58, 42, 29, 0.12);
+  --cream: 251 243 231; /* #FBF3E7 */
+  --cream-deep: 243 231 212; /* #F3E7D4 */
+  --paper: 255 253 249; /* #FFFDF9 */
+  --ink: 58 42 29; /* #3A2A1D */
+  --ink-soft: 107 92 79; /* #6B5C4F */
+  --brown: 62 43 30; /* #3E2B1E */
+  --brown-soft: 90 68 51; /* #5A4433 */
+  --sage: 143 169 104; /* #8FA968 */
+  --sage-deep: 94 122 62; /* #5E7A3E */
+  --sage-pale: 217 228 198; /* #D9E4C6 */
+  --coral: 234 122 65; /* #EA7A41 */
+  --coral-pale: 251 217 194; /* #FBD9C2 */
+  --coral-ink: 180 83 30; /* #B4531E */
+  --mustard: 244 185 62; /* #F4B93E */
+  --mustard-pale: 254 231 184; /* #FEE7B8 */
+  --mustard-ink: 138 91 14; /* #8A5B0E */
+  --lavender: 167 155 224; /* #A79BE0 */
+  --lavender-pale: 228 224 247; /* #E4E0F7 */
+  --lavender-ink: 91 33 182; /* #5B21B6 */
+  --shadow-rgb: 58 42 29;
+}
+
+.dark {
+  --cream: 17 16 14; /* #11100E */
+  --cream-deep: 28 26 22; /* #1C1A16 */
+  --paper: 33 30 26; /* #211E1A */
+  --ink: 236 231 220; /* #ECE7DC */
+  --ink-soft: 163 151 136; /* #A39788 */
+  --brown: 240 230 214; /* #F0E6D6 — "utama" membalik jadi terang */
+  --brown-soft: 202 190 170; /* #CABEAA */
+  --sage: 143 169 104;
+  --sage-deep: 168 197 118; /* #A8C576 — lebih kontras di gelap */
+  --sage-pale: 41 51 30; /* #29331E */
+  --coral: 240 138 80; /* #F08A50 */
+  --coral-pale: 75 42 22; /* #4B2A16 */
+  --coral-ink: 240 175 132; /* #F0AF84 */
+  --mustard: 245 190 80;
+  --mustard-pale: 73 55 22; /* #493716 */
+  --mustard-ink: 246 205 123; /* #F6CD7B */
+  --lavender: 175 164 228;
+  --lavender-pale: 46 42 66; /* #2E2A42 */
+  --lavender-ink: 198 181 253; /* #C6B5FD */
+  --shadow-rgb: 0 0 0;
 }
 
 body {
-  color: var(--ink);
-  background: var(--cream);
+  color: rgb(var(--ink));
+  background: rgb(var(--cream));
   font-family: 'Poppins', system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
+.dark body {
+  color-scheme: dark;
+}
+
+/* ============ COMPONENTS ============ */
 @layer components {
   .eyebrow {
     @apply inline-flex items-center gap-2 rounded-pill bg-sage-pale px-4 py-1.5 text-xs font-semibold uppercase tracking-[0.08em] text-sage-deep;
@@ -35,18 +76,44 @@ body {
     @apply inline-flex items-center rounded-pill px-3 py-1 text-xs font-semibold;
   }
   .btn {
-    @apply inline-flex cursor-pointer items-center gap-2 rounded-pill px-7 py-3.5 font-body text-[15px] font-semibold transition-transform hover:scale-[1.02] active:scale-[0.98];
+    @apply inline-flex cursor-pointer items-center gap-2 rounded-pill px-5 py-2.5 font-body text-sm font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50;
   }
   .btn-primary {
     @apply bg-brown text-cream;
   }
   .btn-secondary {
-    @apply border-[1.5px] border-brown bg-transparent text-brown;
+    @apply border-[1.5px] border-brown/60 bg-transparent text-brown hover:bg-brown/5;
   }
   .btn-accent {
-    @apply bg-sage text-white;
+    @apply bg-sage text-cream shadow-fab;
   }
   .fab {
     @apply fixed bottom-8 right-8 flex h-14 w-14 cursor-pointer items-center justify-center rounded-full bg-sage text-3xl text-white shadow-fab transition-transform hover:scale-105;
   }
+
+  .nav-item {
+    @apply flex cursor-pointer items-center gap-3 rounded-md px-3 py-2.5 text-sm font-medium text-ink-soft transition-colors hover:bg-ink/5 hover:text-ink;
+  }
+  .nav-item-active {
+    @apply bg-sage-pale font-semibold text-sage-deep hover:bg-sage-pale hover:text-sage-deep;
+  }
+  .icon-btn {
+    @apply flex h-9 w-9 cursor-pointer items-center justify-center rounded-md text-ink-soft transition-colors hover:bg-ink/10 hover:text-ink;
+  }
+}
+
+/* scrollbar halus untuk mode gelap */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgb(var(--ink) / 0.18);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgb(var(--ink) / 0.28);
 }

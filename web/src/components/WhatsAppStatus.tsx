@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { CheckCircle2, MessageCircle } from 'lucide-react';
 
 interface WhatsAppStatusData {
   connected: boolean;
@@ -116,11 +117,13 @@ export default function WhatsAppStatus() {
       <div className="card-xl space-y-5 p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center">
-            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-sage text-2xl text-white shadow-soft-sm">
-              ✓
+            <div className="flex h-14 w-14 items-center justify-center rounded-full bg-sage text-white shadow-soft-sm">
+              <CheckCircle2 size={26} strokeWidth={2.2} />
             </div>
             <div className="ml-4">
-              <h3 className="font-display text-xl font-bold text-brown">WhatsApp Connected</h3>
+              <h3 className="flex items-center gap-2 font-display text-xl font-bold text-brown">
+              <MessageCircle size={18} /> WhatsApp Connected
+            </h3>
               <p className="text-sm text-ink-soft">Siap terima & kirim pesan proaktif</p>
             </div>
           </div>
@@ -146,7 +149,7 @@ export default function WhatsAppStatus() {
         <div>
           <h3 className="font-display text-xl font-bold text-brown">WhatsApp Connection</h3>
           <p className="text-sm text-ink-soft">
-            Status: <span className="pill-tag mt-1 bg-mustard-pale text-[#8A5B0E]">{status?.status || 'unknown'}</span>
+            Status: <span className="pill-tag mt-1 bg-mustard-pale text-mustard-ink">{status?.status || 'unknown'}</span>
           </p>
         </div>
         <button
@@ -159,19 +162,19 @@ export default function WhatsAppStatus() {
       </div>
 
       {error ? (
-        <div className="rounded-md border border-coral/30 bg-coral-pale p-3 text-sm text-[#B4531E]">
+        <div className="rounded-md border border-coral/30 bg-coral-pale p-3 text-sm text-coral-ink">
           {error}
         </div>
       ) : null}
 
       {status?.lastError ? (
-        <div className="rounded-md border border-mustard/40 bg-mustard-pale p-3 text-sm text-[#8A5B0E]">
+        <div className="rounded-md border border-mustard/40 bg-mustard-pale p-3 text-sm text-mustard-ink">
           Backend: {status.lastError}
         </div>
       ) : null}
 
       {status?.reconnectAttempts ? (
-        <div className="text-sm text-[#8A5B0E]">Reconnect attempts: {status.reconnectAttempts}</div>
+        <div className="text-sm text-mustard-ink">Reconnect attempts: {status.reconnectAttempts}</div>
       ) : null}
 
       {qrCode ? (

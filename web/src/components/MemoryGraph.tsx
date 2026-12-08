@@ -111,7 +111,7 @@ export default function MemoryGraph() {
         <div className="mb-2 flex flex-wrap items-center gap-2 text-xs text-ink-soft">
           <span className="pill-tag bg-cream-deep">{stats.nodes} node</span>
           <span className="pill-tag bg-cream-deep">{stats.links} koneksi</span>
-          <span className="pill-tag bg-[#ede9fe] text-[#5b21b6]">🧠 tentang Nisa: {stats.self}</span>
+          <span className="pill-tag bg-lavender-pale text-lavender-ink">tentang Nisa: {stats.self}</span>
           <span className="pill-tag bg-sage-pale text-sage-deep">tentang kamu: {stats.user}</span>
           {stats.friend ? (
             <span className="pill-tag bg-[#ccfbf1] text-[#0f766e]">👥 teman Nisa: {stats.friend}</span>

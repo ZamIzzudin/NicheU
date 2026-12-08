@@ -16,8 +16,8 @@ import {
 import WhatsAppStatus from '../components/WhatsAppStatus';
 import NisaCalendar from '../components/NisaCalendar';
 import MemoryGraph from '../components/MemoryGraph';
-
-type Tab = 'whatsapp' | 'persona' | 'mood' | 'schedule' | 'memori' | 'tools';
+import AppShell, { type Tab } from '../components/AppShell';
+import { Search, Plus, X } from 'lucide-react';
 
 const MOOD_LABELS: MoodLabel[] = [
   'ceria',
@@ -35,80 +35,27 @@ const MOOD_LABELS: MoodLabel[] = [
 const STATUS_STYLE: Record<string, string> = {
   planned: 'bg-sage-pale text-sage-deep',
   ongoing: 'bg-coral-pale text-coral',
-  done: 'bg-mustard-pale text-[#8A5B0E]',
+  done: 'bg-mustard-pale text-mustard-ink',
   skipped: 'bg-cream-deep text-ink-soft',
 };
 
 export default function Home() {
   const [tab, setTab] = useState<Tab>('whatsapp');
 
-  const tabs: Array<{ id: Tab; label: string }> = [
-    { id: 'whatsapp', label: 'WhatsApp' },
-    { id: 'persona', label: 'Persona' },
-    { id: 'mood', label: 'Mood' },
-    { id: 'schedule', label: 'Kalender' },
-    { id: 'memori', label: 'Memori' },
-    { id: 'tools', label: 'Tools' },
-  ];
-
   return (
-    <main className="min-h-screen">
-      {/* HERO */}
-      <header className="relative overflow-hidden px-5 pb-10 pt-12 md:px-8">
-        <div
-          className="pointer-events-none absolute inset-0"
-          style={{
-            background:
-              'radial-gradient(circle at 85% 10%, #FBE7B8 0%, transparent 45%), radial-gradient(circle at 8% 85%, #D9E4C6 0%, transparent 45%)',
-          }}
-        />
-        <div className="relative mx-auto max-w-6xl">
-          <span className="eyebrow">● Niche Daily</span>
-          <h1 className="mt-3 font-display text-4xl font-extrabold leading-[1.05] tracking-tight text-brown md:text-6xl">
-            Partner agent <span className="text-coral">WhatsApp</span> kamu
-          </h1>
-          <p className="mt-4 max-w-xl text-ink-soft">
-            Kepribadian, mood harian, jadwal, memory, dan pencarian web — semua hidup dalam satu bot
-            WhatsApp.
-          </p>
-        </div>
-      </header>
-
-      {/* TABS */}
-      <div className="mx-auto max-w-6xl px-5 md:px-8">
-        <div className="mb-8 flex flex-wrap gap-2">
-          {tabs.map((t) => (
-            <button
-              key={t.id}
-              onClick={() => setTab(t.id)}
-              className={`rounded-pill px-5 py-2.5 text-sm font-semibold transition-all ${
-                tab === t.id
-                  ? 'bg-brown text-cream shadow-soft-sm'
-                  : 'border border-ink/10 bg-paper text-brown hover:bg-cream-deep'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
-
-        {tab === 'whatsapp' && <WhatsAppStatus />}
-        {tab === 'persona' && <PersonaPanel />}
-        {tab === 'mood' && <MoodPanel />}
-        {tab === 'schedule' && (
-          <>
-            <NisaCalendar />
-            <SchedulePanel />
-          </>
-        )}
-        {tab === 'memori' && <MemoryPanel />}
-        {tab === 'tools' && <ToolsPanel />}
-      </div>
-
-      <footer className="px-8 pb-16 pt-10 text-center text-[13px] text-ink-soft">
-        Niche Daily — Serene Design
-      </footer>
-    </main>
+    <AppShell tab={tab} onTab={setTab}>
+      {tab === 'whatsapp' && <WhatsAppStatus />}
+      {tab === 'persona' && <PersonaPanel />}
+      {tab === 'mood' && <MoodPanel />}
+      {tab === 'schedule' && (
+        <>
+          <NisaCalendar />
+          <SchedulePanel />
+        </>
+      )}
+      {tab === 'memori' && <MemoryPanel />}
+      {tab === 'tools' && <ToolsPanel />}
+    </AppShell>
   );
 }
 
@@ -216,8 +163,8 @@ function MoodPanel() {
         </div>
         <div className="flex flex-wrap justify-center gap-2">
           <span className="pill-tag bg-sage-pale text-sage-deep">Valence {c.valence.toFixed(2)}</span>
-          <span className="pill-tag bg-mustard-pale text-[#8A5B0E]">Energy {c.energy.toFixed(2)}</span>
-          <span className="pill-tag bg-coral-pale text-[#B4531E]">{c.color}</span>
+          <span className="pill-tag bg-mustard-pale text-mustard-ink">Energy {c.energy.toFixed(2)}</span>
+          <span className="pill-tag bg-coral-pale text-coral-ink">{c.color}</span>
         </div>
       </div>
 
@@ -257,7 +204,7 @@ function MoodPanel() {
               step={0.05}
               value={valence}
               onChange={(e) => setValence(Number(e.target.value))}
-              className="mt-2 w-full accent-[#5E7A3E]"
+              className="mt-2 w-full accent-sage-deep"
             />
           </div>
           <div>
@@ -269,7 +216,7 @@ function MoodPanel() {
               step={0.05}
               value={energy}
               onChange={(e) => setEnergy(Number(e.target.value))}
-              className="mt-2 w-full accent-[#EA7A41]"
+              className="mt-2 w-full accent-coral"
             />
           </div>
         </div>
@@ -317,7 +264,7 @@ function MoodPanel() {
       <Card>
         <div className="mb-4 flex items-center justify-between">
           <h3 className="font-display text-xl font-bold text-brown">7 hari terakhir</h3>
-          <span className="pill-tag bg-mustard-pale text-[#8A5B0E]">This week</span>
+          <span className="pill-tag bg-mustard-pale text-mustard-ink">This week</span>
         </div>
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-7">
           {history.map((d) => (
@@ -370,7 +317,7 @@ function PersonaPanel() {
 
   return (
     <Card className="!p-6">
-      <span className="eyebrow mb-4">● Persona</span>
+      <span className="eyebrow mb-4">Persona</span>
       <h2 className="mb-5 font-display text-3xl font-bold text-brown">{persona.name}</h2>
       <div className="grid gap-4 text-sm md:grid-cols-2">
         <Info label="Role" value={persona.role} />
@@ -389,24 +336,24 @@ function PersonaPanel() {
       </div>
 
       {persona.selfProfile ? (
-        <div className="mt-6 rounded-xl border border-[#ddd0f5] bg-[#f8f5fe] p-5">
+        <div className="mt-6 rounded-xl border border-lavender/30 bg-lavender-pale p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-display text-lg font-bold text-[#5b21b6]">🧠 Kehidupan & diri Nisa</h3>
-            <span className="pill-tag bg-[#ede9fe] text-[#5b21b6]">self-profile</span>
+            <h3 className="font-display text-lg font-bold text-lavender-ink">Kehidupan & diri Nisa</h3>
+            <span className="pill-tag bg-lavender-pale text-lavender-ink">self-profile</span>
           </div>
           <div className="grid gap-4 text-sm md:grid-cols-2">
             <div className="md:col-span-2">
-              <div className="eyebrow mb-1 text-[#5b21b6]/70">Bio</div>
+              <div className="eyebrow mb-1 text-lavender-ink/70">Bio</div>
               <p className="whitespace-pre-line text-ink-soft">{persona.selfProfile.bio}</p>
             </div>
             <div className="md:col-span-2">
-              <div className="eyebrow mb-1 text-[#5b21b6]/70">Interests</div>
+              <div className="eyebrow mb-1 text-lavender-ink/70">Interests</div>
               <p className="text-ink-soft">
                 {persona.selfProfile.interests?.join(' • ') || '-'}
               </p>
             </div>
             <div className="md:col-span-2">
-              <div className="eyebrow mb-1 text-[#5b21b6]/70">Long-term goals</div>
+              <div className="eyebrow mb-1 text-lavender-ink/70">Long-term goals</div>
               <p className="text-ink-soft">{persona.selfProfile.longTermGoals?.join(' • ') || '-'}</p>
             </div>
           </div>
@@ -503,7 +450,7 @@ const CATEGORY_LABEL: Record<MemoryCategory, string> = {
 
 function importancePill(importance: number): string {
   if (importance >= 0.85) return 'bg-coral-pale text-coral';
-  if (importance >= 0.7) return 'bg-mustard-pale text-[#8A5B0E]';
+  if (importance >= 0.7) return 'bg-mustard-pale text-mustard-ink';
   return 'bg-sage-pale text-sage-deep';
 }
 
@@ -622,7 +569,7 @@ function MemoryPanel() {
                 : 'btn !px-4 !py-1.5 text-xs !bg-cream-deep !text-ink-soft'
             }
           >
-            🧠 Graf 3D
+            Graf 3D
           </button>
         </div>
       </div>
@@ -688,7 +635,7 @@ function MemoryPanel() {
                   +{r.storedMemories} memori
                 </span>
                 {r.hygiene ? (
-                  <span className="pill-tag bg-mustard-pale text-[#8A5B0E]">
+                  <span className="pill-tag bg-mustard-pale text-mustard-ink">
                     hygiene: −{r.hygiene.removed} duplikat, {r.hygiene.merged} merge
                   </span>
                 ) : null}
@@ -710,9 +657,7 @@ function MemoryPanel() {
             {query.trim() ? `Hasil pencarian: "${query.trim()}"` : 'Memori tersimpan'}
           </h3>
           <div className="relative">
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft">
-              🔍
-            </span>
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-soft"><Search size={14} /></span>
             <input
               className="w-56 rounded-pill border border-ink/15 bg-paper py-2 pl-9 pr-3 text-sm text-ink placeholder:text-ink-soft/70 focus:border-sage focus:outline-none"
               placeholder="Cari memori..."
@@ -894,7 +839,7 @@ function ToolsPanel() {
                 type="checkbox"
                 checked={tool.enabled}
                 onChange={() => toggle(tool)}
-                className="mt-1 h-5 w-5 accent-[#5E7A3E]"
+                className="mt-1 h-5 w-5 accent-sage-deep"
               />
             </div>
             <p className="mb-4 line-clamp-3 flex-1 text-sm text-ink-soft">{tool.description}</p>
@@ -918,8 +863,8 @@ function ToolsPanel() {
         ))}
       </div>
 
-      <button onClick={() => setShowCreate(true)} className="fab" aria-label="Buat tool">
-        +
+      <button onClick={() => setShowCreate(true)} className="fab" aria-label="Buat tool" title="Buat tool">
+        <Plus size={26} strokeWidth={2.5} />
       </button>
 
       {selectedTool && (
@@ -1089,8 +1034,8 @@ function Modal({
       <div className="card-xl max-h-[90vh] w-full max-w-2xl overflow-y-auto">
         <div className="sticky top-0 flex items-center justify-between border-b border-ink/10 bg-paper p-5">
           <h2 className="font-display text-xl font-bold text-brown">{title}</h2>
-          <button onClick={onClose} className="text-2xl text-ink-soft hover:text-brown">
-            ×
+          <button onClick={onClose} className="icon-btn !h-10 !w-10" aria-label="Tutup">
+            <X size={20} />
           </button>
         </div>
         <div className="p-5">{children}</div>
