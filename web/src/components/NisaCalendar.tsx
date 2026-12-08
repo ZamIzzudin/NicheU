@@ -15,6 +15,7 @@ import {
   Plus,
   ChevronLeft,
   ChevronRight,
+  Trash2,
 } from 'lucide-react';
 import Modal from './Modal';
 
@@ -58,12 +59,19 @@ interface SelfState {
   cutiTotal: number;
 }
 
-const STATUS_STYLE: Record<string, string> = {
-  planned: 'bg-sage-pale text-sage-deep',
-  ongoing: 'bg-coral-pale text-coral',
-  done: 'bg-mustard-pale text-mustard-ink',
-  skipped: 'bg-cream-deep text-ink-soft',
-};
+interface TimelineItem {
+  id: string;
+  kind: 'occ' | 'act';
+  title: string;
+  description?: string;
+  startAt: string;
+  endAt: string;
+  status?: string;
+  flexible?: boolean;
+  tentative?: boolean;
+  recurring?: boolean;
+  category?: string;
+}
 
 const CATEGORY_META: Record<string, { label: string; icon: typeof BookOpen }> = {
   les: { label: 'Les', icon: BookOpen },
@@ -189,6 +197,65 @@ export default function NisaCalendar() {
   const selMood = moodByDate.get(selected) || null;
   const selOcc = occByDate.get(selected) || [];
 
+  // Timeline gabungan (agenda terkunci + aktivitas), kronologis,
+  // aktivitas turunan agenda yang sama di-dedup (mulai ±10 mnt)
+  const timeline = useMemo<TimelineItem[]>(() => {
+    const occs: TimelineItem[] = selOcc.map((o, i) => ({
+      id: `occ-${o.eventId}-${i}`,
+      kind: 'occ',
+      title: o.title,
+      description: o.description,
+      startAt: o.startAt,
+      endAt: o.endAt,
+      tentative: o.tentative,
+      recurring: o.recurring,
+      category: o.category,
+    }));
+    const acts: TimelineItem[] = (selSchedule?.activities || [])
+      .filter(
+        (a) =>
+          !occs.some(
+            (o) =>
+              Math.abs(
+                new Date(a.startAt).getTime() - new Date(o.startAt).getTime()
+              ) < 10 * 60 * 1000
+          )
+      )
+      .map((a) => ({
+        id: `act-${a.id}`,
+        kind: 'act',
+        title: a.title,
+        description: a.description,
+        startAt: a.startAt,
+        endAt: a.endAt,
+        status: a.status,
+        flexible: a.flexible,
+      }));
+    return [...occs, ...acts].sort(
+      (x, y) => new Date(x.startAt).getTime() - new Date(y.startAt).getTime()
+    );
+  }, [selOcc, selSchedule]);
+
+  const isTodayView = selected === todayISO();
+  const isPastDate = selected < todayISO();
+
+  const stepState = (item: TimelineItem): 'done' | 'skipped' | 'current' | 'upcoming' => {
+    if (item.kind === 'act') {
+      if (item.status === 'skipped') return 'skipped';
+      if (item.status === 'done') return 'done';
+      if (item.status === 'ongoing') return 'current';
+    }
+    if (isPastDate) return 'done';
+    if (isTodayView) {
+      const now = Date.now();
+      if (now >= new Date(item.startAt).getTime() && now <= new Date(item.endAt).getTime()) {
+        return 'current';
+      }
+      if (now > new Date(item.endAt).getTime()) return 'done';
+    }
+    return 'upcoming';
+  };
+
   const shiftMonth = (delta: number) => {
     const [y, m] = month.split('-').map(Number);
     const d = new Date(y, m - 1 + delta, 1);
@@ -298,16 +365,17 @@ export default function NisaCalendar() {
               upcoming.slice(0, 20).map((o, i) => (
                 <div key={i} className="rounded-md bg-cream px-3 py-2">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <span className="mr-1 inline-flex shrink-0"><CatIcon category={o.category} size={14} /></span>
-                      <span className="text-sm font-semibold text-brown">{o.title}</span>
-                      {o.recurring ? (
-                        <span className="ml-1 pill-tag bg-lavender-pale text-lavender-ink">rutin</span>
-                      ) : null}
-                      {o.tentative ? (
-                        <span className="ml-1 pill-tag bg-cream-deep text-ink-soft">belum pasti</span>
-                      ) : null}
-                      <div className="text-xs text-ink-soft">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                        <span className="text-xs font-semibold text-brown">{o.title}</span>
+                        {o.recurring ? (
+                          <span className="mini-pill bg-lavender-pale text-lavender-ink">rutin</span>
+                        ) : null}
+                        {o.tentative ? (
+                          <span className="mini-pill bg-cream-deep text-ink-soft">belum pasti</span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 text-[11px] text-ink-soft">
                         {new Date(o.startAt).toLocaleDateString('id-ID', {
                           weekday: 'short',
                           day: 'numeric',
@@ -318,10 +386,11 @@ export default function NisaCalendar() {
                     </div>
                     <button
                       onClick={() => cancelAgenda(o.eventId, o.title)}
-                      className="ml-1 shrink-0 text-xs text-ink-soft/60 hover:text-coral"
+                      className="ml-1 mt-0.5 shrink-0 rounded-md p-1 text-ink-soft/50 transition hover:bg-coral-pale hover:text-coral"
                       title="Batalkan agenda"
+                      aria-label={`Batalkan ${o.title}`}
                     >
-                      ✕
+                      <Trash2 size={14} />
                     </button>
                   </div>
                 </div>
@@ -331,9 +400,9 @@ export default function NisaCalendar() {
         </div>
       </div>
 
-      {/* ============ DETAIL HARI TERPILIH ============ */}
+      {/* ============ DETAIL HARI TERPILIH — STEPPER ============ */}
       <div className="card p-6">
-        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-display text-2xl font-bold text-brown">
             {new Date(`${selected}T12:00:00`).toLocaleDateString('id-ID', {
               weekday: 'long',
@@ -353,63 +422,80 @@ export default function NisaCalendar() {
             Belum ada jadwal ter-generate untuk tanggal ini (jadwal dibuat H-1 menjelang malam /
             pagi harinya).
           </p>
+        ) : timeline.length === 0 ? (
+          <p className="text-sm text-ink-soft">Hari santai — tidak ada aktivitas.</p>
         ) : (
           <>
             {selSchedule?.summary ? (
-              <p className="mb-4 text-ink-soft">{selSchedule.summary}</p>
+              <p className="mb-5 text-sm text-ink-soft">{selSchedule.summary}</p>
             ) : null}
-            <div className="space-y-2.5">
-              {selOcc.map((o, i) => (
-                <div
-                  key={`occ-${i}`}
-                  className="flex items-start justify-between gap-3 rounded-md border border-lavender/30 bg-lavender-pale px-4 py-3"
-                >
-                  <div>
-                    <div className="font-semibold text-[#5b21b6]">
-                      <CatIcon category={o.category} />{o.title}
-                      {o.recurring ? (
-                        <span className="ml-2 pill-tag bg-lavender-pale text-lavender-ink">rutin</span>
-                      ) : null}
+            <div className="relative">
+              {/* rel stepper */}
+              <div aria-hidden className="absolute bottom-2 left-20 top-2 w-px bg-ink/10" />
+              <div className="space-y-5">
+                {timeline.map((item) => {
+                  const st = stepState(item);
+                  const titleCls =
+                    st === 'current'
+                      ? 'text-sm font-bold text-brown'
+                      : st === 'done'
+                        ? 'text-sm font-semibold text-ink-soft/80'
+                        : st === 'skipped'
+                          ? 'text-sm font-semibold text-ink-soft/50 line-through'
+                          : 'text-sm font-semibold text-brown';
+                  return (
+                    <div key={item.id} className="flex gap-4">
+                      <div className="w-14 shrink-0 pt-0.5 text-right text-xs tabular-nums text-ink-soft">
+                        {hhmm(item.startAt)}
+                      </div>
+                      <div className="relative z-10 shrink-0 pt-0.5">
+                        {st === 'current' ? (
+                          <span className="relative flex h-4 w-4">
+                            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-coral opacity-50" />
+                            <span className="relative inline-flex h-4 w-4 rounded-full bg-coral" />
+                          </span>
+                        ) : st === 'done' ? (
+                          <span className="block h-4 w-4 rounded-full bg-sage-deep/60" />
+                        ) : st === 'skipped' ? (
+                          <span className="block h-4 w-4 rounded-full border-2 border-ink/15 bg-cream-deep" />
+                        ) : (
+                          <span className="block h-4 w-4 rounded-full border-2 border-ink/30 bg-paper" />
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          {item.kind === 'occ' ? <CatIcon category={item.category} size={14} /> : null}
+                          <span className={titleCls}>{item.title}</span>
+                          {st === 'current' ? (
+                            <span className="pill-tag bg-coral-pale text-coral">sekarang</span>
+                          ) : null}
+                          {item.tentative ? (
+                            <span className="pill-tag bg-cream-deep text-ink-soft">belum pasti</span>
+                          ) : null}
+                          {item.recurring ? (
+                            <span className="pill-tag bg-lavender-pale text-lavender-ink">rutin</span>
+                          ) : null}
+                          {item.flexible === false ? (
+                            <span className="pill-tag bg-mustard-pale text-mustard-ink">penting</span>
+                          ) : null}
+                          <span className="ml-auto text-[11px] whitespace-nowrap text-ink-soft/70">
+                            s/d {hhmm(item.endAt)}
+                          </span>
+                        </div>
+                        {item.description ? (
+                          <p
+                            className={`mt-0.5 text-xs ${
+                              st === 'done' ? 'text-ink-soft/50' : 'text-ink-soft'
+                            }`}
+                          >
+                            {item.description}
+                          </p>
+                        ) : null}
+                      </div>
                     </div>
-                    {o.description ? (
-                      <div className="text-sm text-ink-soft">{o.description}</div>
-                    ) : null}
-                  </div>
-                  <span className="text-xs whitespace-nowrap text-ink-soft">
-                    {hhmm(o.startAt)} - {hhmm(o.endAt)}
-                  </span>
-                </div>
-              ))}
-              {selSchedule?.activities.map((a) => (
-                <div
-                  key={a.id}
-                  className="flex items-start justify-between gap-3 rounded-md bg-cream px-4 py-3"
-                >
-                  <div>
-                    <div className="font-semibold text-brown">{a.title}</div>
-                    {a.description ? (
-                      <div className="text-sm text-ink-soft">{a.description}</div>
-                    ) : null}
-                    {a.flexible === false ? (
-                      <span className="mt-1 inline-block pill-tag bg-mustard-pale text-mustard-ink">
-                        penting
-                      </span>
-                    ) : a.flexible ? (
-                      <span className="mt-1 inline-block pill-tag bg-sage-pale text-sage-deep">
-                        fleksibel
-                      </span>
-                    ) : null}
-                  </div>
-                  <div className="flex shrink-0 flex-col items-end gap-1.5">
-                    <span className="text-xs whitespace-nowrap text-ink-soft">
-                      {hhmm(a.startAt)} - {hhmm(a.endAt)}
-                    </span>
-                    <span className={`pill-tag ${STATUS_STYLE[a.status] || 'bg-cream-deep text-ink-soft'}`}>
-                      {a.status}
-                    </span>
-                  </div>
-                </div>
-              ))}
+                  );
+                })}
+              </div>
             </div>
           </>
         )}

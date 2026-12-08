@@ -75,6 +75,9 @@ body {
   .pill-tag {
     @apply inline-flex items-center rounded-pill px-3 py-1 text-xs font-semibold;
   }
+  .mini-pill {
+    @apply inline-flex items-center rounded-pill px-1.5 py-0.5 text-[10px] font-semibold;
+  }
   .btn {
     @apply inline-flex cursor-pointer items-center gap-2 rounded-pill px-5 py-2.5 font-body text-sm font-semibold transition-all hover:scale-[1.02] active:scale-[0.98] disabled:opacity-50;
   }
