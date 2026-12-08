@@ -5,8 +5,14 @@
  * (model yang sama dengan repo referensi saurav-z/free-image-generation-api,
  * tapi dipanggil langsung via REST — tanpa perlu deploy Worker).
  *
+ * Prinsip v2 (anti "AI slop"):
+ *   - NOL wajah, NOL tangan, NOL manusia — hanya aktivitas/ambience +
+ *     jejak kehadiran manusia (sedotan penyok, napkin kusut, stik drum)
+ *   - Estetika snapshot HP asli: framing miring, objek terpotong tepi,
+ *     noise digital, highlight blow-out, cahaya campur, permukaan pakai
+ *
  * Kuota: Workers AI free tier ±10.000 neuron/hari → ~ ribuan gambar/hari.
- * Output: JPEG 1024x1024 (square, umum utk foto WhatsApp).
+ * Output: JPEG 1024x1024.
  *
  * Kredensial dibaca dari D:\download\cloudflare.txt (atau env
  * CF_AI_TOKEN + CF_ACCOUNT_ID) supaya tidak masuk repo.
@@ -34,53 +40,49 @@ const { token, accountId } = readCreds();
 const MODEL = '@cf/black-forest-labs/flux-1-schnell';
 const OUT_DIR = path.join(__dirname, '..', 'generated-test');
 
-// ---------- identitas visual Nisa (baseline — masih bisa disetel) ----------
-const PERSONA_VISUAL = [
-  'Nisa: Indonesian woman, 24 years old, warm tan skin (sawo matang), oval face,',
-  'gentle warm smile, shoulder-length dark brown wavy hair (sometimes half-tied),',
-  'slim build, dresses casually — soft oversized t-shirt or hoodie, jeans or long',
-  'skirt, sneakers, canvas tote bag, thin silver bracelet, no heavy makeup.',
+// ---------- estetika: snapshot HP mentah, bukan foto studio ----------
+const RAW_PHONE = [
+  'An unedited casual snapshot taken on a mid-range smartphone: framing slightly',
+  'tilted and off-center, objects partially cut off at the frame edges, mixed',
+  'indoor lighting with uneven color temperature, digital noise in shadows,',
+  'blown-out highlights, slight lens smudge, ordinary depth of field. Real-world',
+  'wear and clutter: worn surfaces, smudges, fingerprints, crumbs, dust. Straight',
+  'out of the phone camera, sent casually to a boyfriend — no retouching, no',
+  'studio lighting, no curated composition. Absolutely NO people, NO faces, NO',
+  'hands — only the scene and traces of activity.',
 ].join(' ');
 
-// estetika: foto WhatsApp asli, bukan foto studio
-const AESTHETIC = [
-  'Shot on a phone camera: candid, slightly imperfect framing, natural available',
-  'lighting, mild motion blur allowed — an authentic everyday social-media photo',
-  'someone sends on WhatsApp. Photorealistic, natural skin texture. No text',
-  'overlay, no watermark, no studio lighting, no dramatic retouching.',
-].join(' ');
-
-// ---------- 6 skenario berdasarkan dinamika project ----------
+// ---------- 6 skenario: aktivitas & ambience, tanpa manusia ----------
 const SCENARIOS = [
   {
     id: '01-latihan-drum',
     title: 'Latihan drum di studio (minat aktif + agenda band kantor)',
-    prompt: `${PERSONA_VISUAL} ${AESTHETIC} Scene: a slightly messy music practice room in Jakarta after work hours. She sits behind a drum kit mid-song, drumsticks captured in slight motion blur, hair falling loose, laughing between beats. A friend snapped this candid shot from the side. Muted warm room lighting, carpeted walls, a guitar case on the floor, her canvas tote bag and hoodie draped over an amp in the background.`,
+    prompt: `${RAW_PHONE} Scene: view from behind a drum kit in a small carpeted music practice room after work — crash cymbal with visible fingerprints and smudges, worn drum heads, two drumsticks lying crossed on the snare, a half-empty water bottle on the floor tom, tangled audio cables snaking across the carpet, a guitar case leaning against the wall, a hoodie draped over an amp. Dim warm lamp, slightly underexposed, mild motion blur on the cymbal edge.`,
   },
   {
     id: '02-nongkrong-cafe-teman',
     title: 'Nongkrong cafe bareng teman (aktivitas busy_soft)',
-    prompt: `${PERSONA_VISUAL} ${AESTHETIC} Scene: a cozy mid-range Indonesian cafe in the evening, four young women friends hanging out around a wooden table — she is at the near side, holding her phone up showing something funny. On the table: iced kopi susu, a slice of tiramisu on a small plate, a latte, a book. Friends laughing. Warm hanging-bulb lighting, busy cafe background softly blurred. Candid, joyful, mid-conversation.`,
+    prompt: `${RAW_PHONE} Scene: a wooden cafe table during an evening hangout, seen from where one of the friends sits — two glasses of iced kopi susu heavy with condensation, one already half-drunk with a bent dented straw, a half-eaten slice of tiramisu with a used fork left in it, crumpled paper napkins, a crumpled receipt, one phone lying face-down near the table edge, a canvas tote bag hanging on a chair corner. Warm hanging-bulb light from one side, the rest of the busy cafe softly out of focus behind.`,
   },
   {
     id: '03-meja-kerja-jakarta',
     title: 'Meja kerja mobile developer Jakarta (tekanan kontrak 2027)',
-    prompt: `${PERSONA_VISUAL} ${AESTHETIC} Scene: her work desk in a modern Jakarta office, seen from her own point of view (POV phone photo, no face visible — her hand enters the frame holding an iced latte). Dual monitors showing a mobile app code editor and a phone emulator, mechanical keyboard, sticky notes, a small succulent, tumbler, slightly tangled earphones. Late-afternoon window light, other colleagues blurred in the background. Authentic work-life snapshot.`,
+    prompt: `${RAW_PHONE} Scene: a mobile developer desk in a Jakarta office, shot from the chair — dual monitors slightly misaligned (code editor on one, phone emulator on the other) with window glare washing out part of the screen, mechanical keyboard with worn shiny keycaps, tangled earphones, sticky notes curling at the edges, an old coffee-ring stain on the desk, a half-melted iced latte, a slightly crooked small succulent. Late-afternoon light, colleagues out of focus far behind.`,
   },
   {
     id: '04-kereta-pulang-pasuruan',
     title: 'Kereta pulang kampung ke Pasuruan (perantau, hari besar)',
-    prompt: `${PERSONA_VISUAL} ${AESTHETIC} Scene: inside an Indonesian intercity economy-class train cabin during golden hour. She sits by the window seat, leaning her head lightly against the glass, peaceful tired smile, tote bag on her lap. Through the window: East Javanese countryside — rice fields and distant hills glowing orange. Soft reflection of her face on the window glass. A quiet, nostalgic going-home-for-the-holidays photo.`,
+    prompt: `${RAW_PHONE} Scene: view from a train window seat — the window frame and part of the seat headrest intruding into the frame, East Javanese rice fields and distant hills rushing past with horizontal motion blur, golden-hour sun flaring across the dirty glass with smudges and dust, a canvas tote bag resting on the seat edge in the corner of the frame. Slightly crooked, nostalgic going-home-for-the-holidays snapshot.`,
   },
   {
     id: '05-konser-rock',
     title: 'Konser rock (resonansi memori OOR "bareng kamu")',
-    prompt: `${AESTHETIC} Scene: a live rock concert shot from within the crowd on a phone — raised hands and phone lights in the foreground silhouettes, distant stage with a drummer and vocalist under purple and blue spotlights, light haze from smoke machines, slightly grainy low-light photo with motion blur, euphoric energy. No recognizable real people or band logos — generic rock concert.`,
+    prompt: `${RAW_PHONE} Scene: a live rock concert seen from deep inside the crowd — dark, grainy, badly underexposed snapshot with heavy digital noise, silhouetted raised hands and phone lights smeared with motion blur, a distant stage with purple and blue spotlights flaring directly into the lens, smoke haze catching the beams. An authentic poorly-taken fan photo with camera shake. No logos, no readable text.`,
   },
   {
     id: '06-baca-buku-cafe',
     title: 'Baca novel Leila S. Chudori di cafe (minat baca)',
-    prompt: `${PERSONA_VISUAL} ${AESTHETIC} Scene: a quiet cafe corner table by a big window in the afternoon. She is absorbed in reading an Indonesian literary novel with a plain green cover, one hand holding her chin, iced kopi susu with melting ice and a bookmark beside it. Soft daylight through the window, plants and bookshelf blurred in the background. A calm, introverted moment — candid taken from across the table.`,
+    prompt: `${RAW_PHONE} Scene: a quiet cafe corner table by a big window in the afternoon — a closed Indonesian literary novel with a plain worn green cover and a paper bookmark sticking out of the top, an iced kopi susu with melting ice and a condensation ring on the wood, a crumpled napkin, a patch of warm sunlight moving across the table with floating dust visible in the beam, a blurred bookshelf behind. Calm, unhurried, mid-afternoon stillness.`,
   },
 ];
 
