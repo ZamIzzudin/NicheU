@@ -385,6 +385,43 @@ Persona: ${persona ? JSON.stringify({
       });
     }
 
+    // Pamit sebelum agenda SANTAI yang cukup lama (nongkrong, kumpul teman,
+    // meeting panjang) — supaya dia tidak "hilang diam-diam": user tahu
+    // balesannya bakal lambat. Dikecualikan commute (sudah ada kabar
+    // berangkat/sampai) dan aktivitas pendek supaya tidak berisik.
+    const commuteIds = new Set([leave?.id, home?.id].filter(Boolean) as string[]);
+    const NOTABLE =
+      /meeting|rapat|kerja|olahraga|gym|makan|nonton|call|nongkrong|keluar|belanja|les|konser|liburan|cuti|pulang|kampung|band|drum|cafe|teman/;
+    const soft = schedule.activities
+      .filter((a) => a.flexible !== false)
+      .filter((a) => !commuteIds.has(a.id))
+      .filter(
+        (a) => new Date(a.endAt).getTime() - new Date(a.startAt).getTime() >= 45 * 60_000
+      )
+      .filter((a) => NOTABLE.test(a.title.toLowerCase()))
+      .slice(0, 2);
+    for (const activity of soft) {
+      docs.push({
+        userId,
+        type: 'activity_start',
+        dueAt: new Date(
+          new Date(activity.startAt).getTime() -
+            (2 + Math.floor(Math.random() * 5)) * 60_000
+        ),
+        payload: {
+          activityId: activity.id,
+          activityTitle: activity.title,
+          textHint: `Mau ${activity.title} (jam ${formatTimeInTz(
+            new Date(activity.startAt)
+          )}-${formatTimeInTz(new Date(activity.endAt))}) — kabari user SEBELUM mulai: pamit santai & hangat, bilang selama itu balesnya bakal lambat, kira-kira selesai jam ${formatTimeInTz(
+            new Date(activity.endAt)
+          )} baru aktif lagi. Bukan laporan formal — seperti orang yang memang mengetik duluan sebelum sibuk.`,
+        },
+        status: 'pending',
+        createdAt: new Date(),
+      });
+    }
+
     // Pick up to 3 "notable" activities for end notifications only (less noisy)
     const notables = [...schedule.activities]
       .sort((a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime())

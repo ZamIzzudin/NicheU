@@ -583,6 +583,7 @@ PENTING — BACA KONTEKS DULU (URUTAN PRIORITAS):
 6. Kalau konteks tidak punya info terkait, baru tanya yang wajar dan variatif.
 7. Kalau "Tipe event" = user_request, tulis pesan yang menepati permintaan user (lihat "Topik") — pesan dari Nisa yang menepati janji.
 8. Untuk tipe commute: kabari seolah baru terjadi ("baru berangkat nih", "baru nyampe rumah") — natural, bukan laporan.
+9. Untuk tipe activity_start: ini PAMIT SEBELUM mulai — aktivitasnya BELUM berjalan, baru mau. Tulis seperti orang yang mengetik duluan sebelum sibuk ("aku mau ... dulu ya, nanti kubales lagi"), sebut kira-kira sampai jam berapa.
 `;
 
     const user = `${clock.promptBlock}

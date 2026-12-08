@@ -58,6 +58,7 @@ export class AvailabilityService {
           activity: {
             id: a.id,
             title: a.title,
+            startsAt: new Date(a.startAt),
             endsAt,
             flexible: a.flexible !== false,
           },
@@ -87,8 +88,13 @@ export class AvailabilityService {
    * Satu antrean per user; pesan baru menumpuk di antrean yang sama.
    * dueAt selalu yang PALING AWAL (antrean lama vs hitungan baru).
    */
-  async queueReply(userId: string, info: AvailabilityInfo, text: string): Promise<void> {
-    const dueAt = this.dueFor(info, new Date());
+  async queueReply(
+    userId: string,
+    info: AvailabilityInfo,
+    text: string,
+    opts: { afterFarewell?: boolean } = {}
+  ): Promise<void> {
+    const dueAt = this.dueFor(info, new Date(), opts.afterFarewell === true);
     const now = new Date();
 
     const existing = await this.db.pendingReplies.findOne({
@@ -110,6 +116,7 @@ export class AvailabilityService {
             reason: info.reason === 'bebas' ? existing.reason : info.status,
             activityTitle:
               info.activity?.title || existing.activityTitle,
+            afterFarewell: opts.afterFarewell === true || existing.afterFarewell === true,
           },
         }
       );
@@ -120,6 +127,7 @@ export class AvailabilityService {
       userId,
       reason: info.status,
       activityTitle: info.activity?.title,
+      afterFarewell: opts.afterFarewell === true,
       texts: [text],
       queuedAt: now,
       lastMessageAt: now,
@@ -142,6 +150,20 @@ export class AvailabilityService {
     userId: string,
     fire: (userId: string, texts: string[], lateContext: string) => Promise<boolean>
   ): Promise<number> {
+    // Recovery: klaim 'processing' yang macet (crash di tengah fire) > 10 menit
+    // → kembalikan ke antrean. Tanpa ini dok itu diam selamanya (claim query
+    // hanya mencari 'queued') dan pesan di dalamnya hilang.
+    try {
+      await this.db.pendingReplies.updateMany(
+        {
+          userId,
+          status: 'processing' as const,
+          updatedAt: { $lt: new Date(Date.now() - 10 * 60_000) },
+        },
+        { $set: { status: 'queued' as const, dueAt: new Date(), updatedAt: new Date() } }
+      );
+    } catch { /* optional */ }
+
     const doc = await this.db.pendingReplies.findOneAndUpdate(
       { userId, status: 'queued' as const, dueAt: { $lte: new Date() } },
       { $set: { status: 'processing' as const, updatedAt: new Date() } },
@@ -181,7 +203,13 @@ export class AvailabilityService {
       { _id: claimed._id },
       {
         $set: ok
-          ? { status: 'done' as const, firedAt: new Date(), updatedAt: new Date() }
+          ? {
+              // pesan baru masuk SELAMA fire → antrean kembali queued
+              // (teks itu belum dibalas — jangan ikut ditandai done)
+              ...(await this.hasNewTexts(userId, claimed)
+                ? { status: 'queued' as const, dueAt: new Date(Date.now() + 2 * 60_000), updatedAt: new Date() }
+                : { status: 'done' as const, firedAt: new Date(), updatedAt: new Date() }),
+            }
           : {
               // gagal kirim (bot mati?) → coba lagi tick berikutnya
               status: 'queued' as const,
@@ -191,6 +219,20 @@ export class AvailabilityService {
       }
     );
     return ok ? 1 : 0;
+  }
+
+  /** True kalau antrean menerima pesan baru SETELAH klaim (race fire). */
+  private async hasNewTexts(userId: string, claimed: any): Promise<boolean> {
+    try {
+      const cur = claimed?._id
+        ? await this.db.pendingReplies.findOne({ _id: claimed._id })
+        : await this.db.pendingReplies.findOne({ userId, status: 'processing' as const });
+      if (!cur) return false;
+      const ref = claimed.lastMessageAt || claimed.queuedAt;
+      return new Date(cur.lastMessageAt || cur.queuedAt).getTime() > new Date(ref).getTime();
+    } catch {
+      return false;
+    }
   }
 
   /** Status untuk UI dashboard. */
@@ -230,6 +272,12 @@ export class AvailabilityService {
 
     const what = claimed.activityTitle || 'aktivitasmu';
     if (claimed.reason === 'busy_soft' || claimed.reason === 'agenda_soft') {
+      if ((claimed as any).afterFarewell) {
+        return (
+          `[KONTEKS KEHIDUPAN — kamu sudah pamit ke dia sebelum fokus: "udah dulu ya, nanti aku kabarin kalau selesai" (${what}). Sekarang aktivitasmu kelar dan kamu baru buka HP — jam ${jam}. ` +
+          `TEPATI janji itu: kabari kamu udah selesai + tanggapi ${plural} dia (sekitar ${sejak}). Cerita sedikit rasanya/kejadian kecil — seperti orang yang menepati janji, bukan asisten.]`
+        );
+      }
       return (
         `[KONTEKS KEHIDUPAN — kamu sedang/tadi ${what} (aktivitas santai) sehingga baru sempat baca HP sekarang (jam ${jam}). ${plural} user datang sekitar ${sejak}. ` +
         `Balas natural: boleh singkat, boleh akui kamu lagi ${what}. Yang penting terasa seperti balasan yang datang beberapa menit kemudian, bukan instan.]`
@@ -244,13 +292,102 @@ export class AvailabilityService {
 
   // ---------- internal ----------
 
-  private dueFor(info: AvailabilityInfo, now: Date): Date {
+  /**
+   * JENDELA PERHATIAN untuk aktivitas santai (busy_soft): 5 menit pertama
+   * dia masih melirik HP dan membalas langsung (rasa distraksi). Saat
+   * jendela hampir tutup dan user masih berinteraksi → fase 'closing':
+   * caller mengirim pamit pendek ("udah dulu ya, nanti kubalas") lalu
+   * pesan berikutnya masuk antrean — dia benar-benar fokus. Satu jendela
+   * + satu pamit per aktivitas.
+   */
+  async softWindow(
+    userId: string,
+    info: AvailabilityInfo
+  ): Promise<{ phase: 'open' | 'closing' | 'closed'; context: string }> {
+    if (info.status !== 'busy_soft' || !info.activity) {
+      return { phase: 'closed', context: '' };
+    }
+    const WINDOW_MS = 5 * 60_000; // jendela 5 menit sejak aktivitas mulai
+    const CLOSE_LEAD = 75_000; // "hampir tutup" → mulai pamit
+    const metaId = `avail:softwindow:${userId}`;
+    const act = info.activity;
+    const now = Date.now();
+
+    let state: { activityId: string; windowEnd: string; interacted?: boolean; farewellAt?: string } | undefined;
+    try {
+      const doc = await this.db.meta.findOne({ _id: metaId } as any);
+      state = (doc as any)?.value;
+    } catch { /* optional */ }
+
+    if (!state || state.activityId !== act.id) {
+      // jendela baru — anchor: mulai aktivitas (≈ saat dia mengabari)
+      state = {
+        activityId: act.id,
+        windowEnd: new Date(new Date(act.startsAt).getTime() + WINDOW_MS).toISOString(),
+        interacted: false,
+      };
+      try {
+        await this.db.meta.updateOne(
+          { _id: metaId } as any,
+          { $set: { value: state } },
+          { upsert: true }
+        );
+      } catch { /* optional */ }
+    }
+
+    // sudah pamit untuk aktivitas ini → benar-benar pergi
+    if (state.farewellAt) return { phase: 'closed', context: '' };
+
+    const end = new Date(state.windowEnd).getTime();
+    if (now < end - CLOSE_LEAD) {
+      // masih dalam jendela → melirik HP sambil tetap di sana
+      if (!state.interacted) {
+        state.interacted = true;
+        try {
+          await this.db.meta.updateOne({ _id: metaId } as any, { $set: { value: state } });
+        } catch { /* optional */ }
+      }
+      return {
+        phase: 'open',
+        context:
+          `[KONTEKS KEHIDUPAN — kamu sedang ${info.reason.replace(/\s*\(.*?\)\s*/g, ' ').trim()} tapi masih sempat melirik HP: kamu nge-chat dia SEKARANG sambil tetap ada di sana. ` +
+          `Balas seperti orang yang distraksi tapi tetap sayang: boleh singkat, boleh typo alami, tetap hangat — bukan balasan kaku. JANGAN sebut aturan waktu/jam.]`,
+      };
+    }
+
+    // jendela (hampir) tutup + pernah interaksi → tutup dengan pamit
+    if (state.interacted && now < end + 10 * 60_000) {
+      return { phase: 'closing', context: '' };
+    }
+    return { phase: 'closed', context: '' };
+  }
+
+  /** Tandai pamit penutup jendela sudah terkirim untuk aktivitas ini. */
+  async markFarewell(userId: string): Promise<void> {
+    const metaId = `avail:softwindow:${userId}`;
+    try {
+      const doc = await this.db.meta.findOne({ _id: metaId } as any);
+      const state = ((doc as any)?.value || {}) as Record<string, any>;
+      await this.db.meta.updateOne(
+        { _id: metaId } as any,
+        { $set: { value: { ...state, farewellAt: new Date().toISOString() } } }
+      );
+    } catch { /* optional */ }
+  }
+
+  private dueFor(info: AvailabilityInfo, now: Date, afterFarewell = false): Date {
     if (info.status === 'busy_hard' && info.activity) {
       // selesai + jeda realistis kumpul barang / pamit guru les
       const end = new Date(info.activity.endsAt).getTime();
       return new Date(end + this.rand(2, 7) * 60_000);
     }
     if (info.status === 'busy_soft') {
+      // sudah pamit "nanti aku kabarin kalau selesai" → balas saat
+      // aktivitasnya memang kelar (+ jeda realistis), bukan random 10-30 mnt
+      if (afterFarewell && info.activity) {
+        const end = new Date(info.activity.endsAt).getTime();
+        return new Date(end + this.rand(2, 6) * 60_000);
+      }
       // masih bisa distraksi tapi tidak instan: 10–30 menit
       return new Date(now.getTime() + this.rand(10, 30) * 60_000);
     }

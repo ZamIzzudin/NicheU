@@ -374,6 +374,20 @@ export class WhatsAppBot {
    * - [noreply]     → tidak mengirim teks sama sekali (diam total)
    * Tag dihapus supaya tidak bocor ke chat/history.
    */
+  /**
+   * Pamit penutup jendela perhatian — dikirim saat 5 menit hampir habis
+   * dan user masih berinteraksi. Varian pendek bergaya Nisa; janji
+   * "nanti kubalas" akan ditepati lewat antrean (afterFarewell).
+   */
+  private softFarewell(): string {
+    const variants = [
+      'udah dulu ya sayangg\n\nnanti aku kabarin kalau udah selesai\n\nbabayyy',
+      'udah duluan ya\n\nabis ini aku fokus dulu\n\nselesai nanti aku chat kamu lagi\n\nbabayyy',
+      'aku pamit dulu yaa\n\nnanti kalau udah kelar aku kabarin\n\nbabayyy',
+    ];
+    return variants[Math.floor(Math.random() * variants.length)];
+  }
+
   private parseChannelTags(reply: string): {
     reply: string;
     reactEmoji: string | null;
@@ -1346,7 +1360,13 @@ export class WhatsAppBot {
     const jid = this.jidFor(userId);
     const text = texts.join('\n');
     console.log(`🕒 Memproses antrean balasan (${texts.length} pesan menumpuk)`);
-    await this.processMessage(jid, userId, text, [], null, { lateContext });
+    // skipAvailability: gating sudah dilakukan processDue (busy_hard/asleep
+    // digeser). Kalau dicek ulang di sini, pesan yang jatuh tempo SAAT
+    // aktivitas santai masih berlangsung akan tertelan selamanya.
+    await this.processMessage(jid, userId, text, [], null, {
+      lateContext,
+      skipAvailability: true,
+    });
     return true;
   }
 
@@ -1356,7 +1376,7 @@ export class WhatsAppBot {
     text: string,
     messageRefs: MessageRef[] = [],
     fallbackQuote: MessageRef | null = null,
-    opts: { lateContext?: string } = {}
+    opts: { lateContext?: string; skipAvailability?: boolean; softNote?: string } = {}
   ): Promise<void> {
     const onboarded = await this.personaService.isOnboarded(userId);
     if (!onboarded) {
@@ -1395,18 +1415,58 @@ export class WhatsAppBot {
 
     // ---- KEHIDUPAN NYATA: Nisa bukan API yang selalu membalas instan. ----
     // Sedang agenda penting (les/meeting/konser) → TIDAK membalas sampai
-    // selesai; agenda santai → balas 10–30 menit lagi; jam tidur → besok
-    // pagi. Pesan menumpuk di antrean & dibalas sekaligus saat dia senggang.
-    if (this.availabilityService) {
+    // selesai; agenda santai → jendela perhatian 5 menit (masih melirik HP,
+    // balas distraksi), lalu pamit & masuk antrean; jam tidur → besok pagi.
+    // (skipAvailability: fire antrean — gating sudah dilakukan processDue)
+    let softNote: string | undefined;
+    if (this.availabilityService && !opts.skipAvailability) {
       const avail = await this.availabilityService
         .checkNow(userId, schedule)
         .catch(() => null);
       if (avail && avail.status !== 'free') {
-        await this.availabilityService.queueReply(userId, avail, text);
-        console.log(
-          `🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan (${avail.status === 'busy_hard' ? 'dibalas setelah selesai' : 'dibalas belakangan'}).`
-        );
-        return;
+        if (avail.status === 'busy_soft') {
+          const win = await this.availabilityService
+            .softWindow(userId, avail)
+            .catch(() => null);
+          if (win?.phase === 'open') {
+            // masih dalam jendela 5 menit → balas SEKARANG (rasa distraksi)
+            softNote = win.context;
+          } else if (win?.phase === 'closing') {
+            // jendela hampir tutup & masih interaksi → pamit dulu, lalu antre
+            await this.availabilityService.markFarewell(userId).catch(() => null);
+            const farewell = this.softFarewell();
+            await this.sendTextBubbles(from, farewell).catch(() => null);
+            try {
+              const day = await this.conversationService.getDayContext(userId);
+              const chatOnly = (day.messages || []).filter(
+                (m: any) => m.role === 'user' || m.role === 'assistant'
+              );
+              await this.conversationService.saveHistory(userId, [
+                ...chatOnly,
+                { role: 'assistant', content: farewell },
+              ]);
+            } catch {
+              /* histori opsional */
+            }
+            await this.availabilityService.queueReply(userId, avail, text, {
+              afterFarewell: true,
+            });
+            console.log(
+              `🕒 Nisa pamit penutup jendela (${avail.activity?.title || 'aktivitas'}) — pesan diantrekan sampai selesai.`
+            );
+            return;
+          } else {
+            await this.availabilityService.queueReply(userId, avail, text);
+            console.log(`🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan.`);
+            return;
+          }
+        } else {
+          await this.availabilityService.queueReply(userId, avail, text);
+          console.log(
+            `🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan (${avail.status === 'busy_hard' ? 'dibalas setelah selesai' : 'dibalas belakangan'}).`
+          );
+          return;
+        }
       }
     }
 
@@ -1574,6 +1634,20 @@ export class WhatsAppBot {
     // balas seperti orang yang baru sempat buka HP, bukan asisten instan.
     if (opts.lateContext) {
       turnHistory.push({ role: 'system', content: opts.lateContext });
+      // Antrean WAJIB bersuara: user sudah menunggu — [noreply]/react-only
+      // di jalur antrean berarti diam total (tanpa message refs, react tak
+      // terkirim). Dilarang; singkat boleh asal ada isi.
+      turnHistory.push({
+        role: 'system',
+        content:
+          'ATURAN ANTREAN: user sudah menunggu lama — balasan ini WAJIB berupa teks. [noreply] dan react-only DILARANG untuk balasan antrean; boleh singkat tapi harus ada isi.',
+      });
+    }
+
+    // Jendela perhatian: dia melirik HP di tengah aktivitas santai —
+    // balasan datang instan tapi dengan rasa distraksi, bukan kaku.
+    if (opts.softNote || softNote) {
+      turnHistory.push({ role: 'system', content: (opts.softNote || softNote)! });
     }
 
     // Menu reply-quote: AGENT yang memilih pesan user mana yang di-quote
@@ -1689,6 +1763,20 @@ export class WhatsAppBot {
     // SEBELUM quote pick supaya tag [quote:M2] tetap bekerja pada balasan teks.
     const channel = this.parseChannelTags(reply);
     reply = channel.reply;
+
+    // Safety-net antrean: model tetap memilih diam/react-only → kirim ack
+    // natural. Diam total setelah user menunggu 10–30 menit itu bug, bukan
+    // fitur.
+    if (opts.lateContext && (channel.wantsSilent || !reply)) {
+      const fallbacks = [
+        'baru sempat buka HP nih\n\nmaap lama balesnya',
+        'eh baru buka HP\n\ntadi lagi ada aktivitas',
+        'akhirnya sempat bales\n\nhabis ini aku pelajari lagi ya',
+      ];
+      reply = fallbacks[reply.length % fallbacks.length];
+      channel.wantsSilent = false;
+      console.log('🕒 Antrean: model memilih diam → fallback late-ack dikirim');
+    }
 
     const picked = this.applyAgentQuotePick(reply, quotableRefs, quoteMenuShown, fallbackQuote);
     reply = picked.reply;
