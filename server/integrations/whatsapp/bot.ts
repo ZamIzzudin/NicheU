@@ -74,7 +74,7 @@ import { WeatherService } from '../../domain/weather/service';
 import { sanitizeEmojis } from '../../utils/emoji';
 import { env } from '../../config/env';
 import { extractDocumentText } from '../../utils/documents';
-import { buildClockContext } from '../../utils/time';
+import { buildClockContext, formatTimeInTz } from '../../utils/time';
 
 export type WaConnectionStatus =
   | 'idle'
@@ -393,6 +393,65 @@ export class WhatsAppBot {
       `aku ${w} dulu yaa sayangg\n\nudah kelar nanti aku kabarin\n\nmwahh`,
     ];
     return variants[Math.floor(Math.random() * variants.length)];
+  }
+
+  /**
+   * ACK agenda (busy_hard) versi DIGENERATE — beragam, mengikuti voice
+   * persona (system prompt persona penuh: kanon gaya + few-shot) dan
+   * nada obrolan terakhir, bukan template mati. Aturan tetap sama:
+   * WAJIB menyebut agendanya + janji dibalas setelah selesai.
+   * Gagal/timeout (15 dtk) → null → pemanggil pakai template fallback.
+   */
+  private async generateBusyAck(
+    persona: any,
+    avail: { activity?: { title?: string; endsAt?: string | Date } | null; freeAt?: string | Date | null },
+    recentChat: string
+  ): Promise<string | null> {
+    try {
+      if (!this.client || !this.personaService) return null;
+      const what = (avail.activity?.title || 'agenda penting').trim();
+      const until = avail.freeAt || avail.activity?.endsAt;
+      const untilLabel = until ? formatTimeInTz(new Date(until), env.timezone) : null;
+
+      const system = this.personaService.buildSystemPrompt({ persona });
+      const instruction =
+        '[TUGAS KHUSUS — ACK SINGKAT, bukan balasan penuh]\n' +
+        `Kamu harus fokus dulu: ${what}${untilLabel ? ` sampai sekitar jam ${untilLabel}` : ''}. ` +
+        `Pesan barusan dari ${persona?.userName || 'pasanganmu'} belum sempat kamu baca betulan.\n\n` +
+        'Tulis ACK WhatsApp, 1-2 bubble pendek:\n' +
+        `1. Sebut natural kamu lagi ${what.toLowerCase()} — WAJIB, biar pamitnya jelas kenapa\n` +
+        '2. Janji bakal kamu bales abis itu (ditepati — antrean sudah menunggumu)\n' +
+        '3. Tetap hangat & sayang SESUAI GAYAMU sendiri\n\n' +
+        'JANGAN: membalas isi pesannya (belum kamu baca), minta maaf berlebihan, ' +
+        'menyebut jam persis / aturan / sistem, kepanjangan.\n' +
+        'Balas HANYA isi ack-nya — tanpa kutip, tanpa label, tanpa penjelasan.' +
+        (recentChat ? `\n\n[Nada obrolan terakhir — biar ack-nya nyambung]:\n${recentChat}` : '');
+
+      const result = (await Promise.race([
+        this.client.chat(
+          [
+            { role: 'system', content: system },
+            { role: 'user', content: instruction },
+          ],
+          { temperature: 1.0 }
+        ),
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error('busy-ack timeout')), 15_000)
+        ),
+      ])) as { content?: string };
+
+      let ack = (result?.content || '').trim();
+      // bersihkan artefak: kutip pembungkus, tag kanal, baris kosong berlebih
+      ack = ack
+        .replace(/^["'`]+|["'`]+$/g, '')
+        .replace(/\[(react|quote|noreply)[^\]]*\]/gi, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (!ack || ack.length < 5 || ack.length > 400) return null;
+      return ack;
+    } catch {
+      return null;
+    }
   }
 
   private parseChannelTags(reply: string): {
@@ -1441,11 +1500,35 @@ export class WhatsAppBot {
             .catch(() => null);
           if (win?.phase === 'open') {
             await this.availabilityService.markFarewell(userId).catch(() => null);
-            const ack = this.busyAck(avail.activity?.title);
+            // ACK digenerate LLM — beragam & sesuai voice persona + nada
+            // obrolan terakhir; template cuma fallback (gagal/timeout).
+            let dayCtx: any = null;
+            try {
+              dayCtx = await this.conversationService.getDayContext(userId);
+            } catch {
+              /* histori opsional */
+            }
+            const recentChat = (dayCtx?.messages || [])
+              .filter((m: any) => m.role === 'user' || m.role === 'assistant')
+              .slice(-6)
+              .map((m: any) =>
+                `${m.role === 'user' ? (persona?.userName || 'Dia') : 'Kamu'}: ${
+                  typeof m.content === 'string' ? m.content : ''
+                }`
+              )
+              .join('\n')
+              .slice(0, 1500);
+            let ack = await this.generateBusyAck(persona, avail, recentChat).catch(
+              () => null
+            );
+            let usedTemplate = false;
+            if (!ack) {
+              ack = this.busyAck(avail.activity?.title);
+              usedTemplate = true;
+            }
             await this.sendTextBubbles(from, ack).catch(() => null);
             try {
-              const day = await this.conversationService.getDayContext(userId);
-              const chatOnly = (day.messages || []).filter(
+              const chatOnly = (dayCtx?.messages || []).filter(
                 (m: any) => m.role === 'user' || m.role === 'assistant'
               );
               await this.conversationService.saveHistory(userId, [
@@ -1458,8 +1541,9 @@ export class WhatsAppBot {
             await this.availabilityService.queueReply(userId, avail, text, {
               afterFarewell: true,
             });
+            const viaGen = !usedTemplate;
             console.log(
-              `🕒 Nisa ack agenda (${avail.activity?.title || 'aktivitas'}) — pesan diantrekan sampai selesai.`
+              `🕒 Nisa ack agenda (${avail.activity?.title || 'aktivitas'})${viaGen ? ' [generated]' : ' [template]'} — pesan diantrekan sampai selesai.`
             );
             return;
           }
