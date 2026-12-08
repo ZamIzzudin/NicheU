@@ -196,20 +196,59 @@ const persona = {
   t('branch POSITIF → mikirin kelas advance', !!advance && advance.title.includes('Lulus'), true);
 
   // ===== 4. Ending kontrak rahasia =====
-  console.log('\n== ending kontrak rahasia (foreshadow + finale) ==');
+  console.log('\n== ending kontrak ditulis perjalanan (sinyal → finale) ==');
   const refl = await drama.checkMilestones('u1', persona);
   t('refleksi lahir dengan hint ending', refl.description.includes('perasaan') || refl.description.includes('lirik') || refl.description.includes('kayaknya') || refl.description.includes('firasa'), true);
-  const metaSaved = metaDocs.find((m) => String(m._id).includes('kontrak-kerja-2027'));
-  t('ending tersimpan diam-diam di meta', metaSaved?.value?.id ? true : false, true);
+  t('ending TIDAK dikunci di awal (meta kosong)', metaDocs.find((m) => String(m._id).includes('kontrak-kerja-2027')), undefined);
   const refl2 = await drama.checkMilestones('u1', persona);
   t('cadence tetap menahan refleksi kedua', refl2, null);
   // finale: tanggal lewat
   const past = { selfProfile: { milestones: [{ id: 'kontrak-kerja-2027', title: 'Kontrak kerja di kantor berakhir', date: '2026-12-01', kind: 'deadline', description: 'x' }] } };
   const finale = await drama.checkMilestones('u1', past);
   t('finale lahir saat hari-H lewat', !!finale && finale.title.startsWith('Harinya:'), true);
-  t('finale = ending yang tersimpan', finale.description.includes(metaSaved.value.id === 'diperpanjang' ? 'diperpanjang' : metaSaved.value.id === 'resign-freelance' ? 'freelance' : 'Bandung'), true);
+  // u1 di titik ini: dua arc les diselesaikan 'sendiri' → jarang ditemani
+  t('jarang ditemani → PINDAH-BANDUNG', finale.description.includes('Bandung'), true);
+  t('ekror finale jujur soal pendampingan', finale.description.includes('kupendam sendiri'), true);
+  t('sinyal pendampingan tercatat di metadata', finale.metadata.support, 0);
+  const metaSaved = metaDocs.find((m) => String(m._id).includes('kontrak-kerja-2027'));
+  t('meta terisi hanya saat finale diputus', metaSaved?.value?.id, 'pindah-bandung');
   const finale2 = await drama.checkMilestones('u1', past);
   t('finale idempotent', finale2, null);
+
+  // Skenario B: ditemani baik + suasana positif → DIPERPANJANG
+  for (let i = 0; i < 3; i++) {
+    lifeEvents.push({
+      _id: oid(), userId: 'u2', title: `cerita${i}`, category: 'sosial', intensity: 'mild',
+      status: 'resolved', subject: 'nisa', source: 'generator', resolution: { kind: 'cerita_sama_user' },
+      triggerAt: new Date(), expiresAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
+    });
+  }
+  moods.push({ userId: 'u2', date: '2026-12-08', current: { valence: 0.35, energy: 0.6 } });
+  const finaleB = await drama.checkMilestones('u2', past);
+  t('ditemani + positif → DIPERPANJANG', finaleB.description.includes('diperpanjang 1 tahun'), true);
+  t('ekror: kita yang nulis bareng', finaleB.description.includes('kita yang nulis bareng'), true);
+
+  // Skenario C: ditemani baik + masa berat → RESIGN-FREELANCE
+  for (let i = 0; i < 3; i++) {
+    lifeEvents.push({
+      _id: oid(), userId: 'u3', title: `cerita${i}`, category: 'kerja', intensity: 'mild',
+      status: 'resolved', subject: 'nisa', source: 'generator', resolution: { kind: 'cerita_sama_user' },
+      triggerAt: new Date(), expiresAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
+    });
+  }
+  moods.push({ userId: 'u3', date: '2026-12-08', current: { valence: -0.25, energy: 0.4 } });
+  const finaleC = await drama.checkMilestones('u3', past);
+  t('ditemani + berat → RESIGN-FREELANCE', finaleC.description.includes('freelance'), true);
+
+  // Skenario D: hint refleksi mengikuti sinyal terkini (bukan dikunci)
+  lifeEvents.push({
+    _id: oid(), userId: 'u4', title: 'cerita', category: 'sosial', intensity: 'mild',
+    status: 'resolved', subject: 'nisa', source: 'generator', resolution: { kind: 'cerita_sama_user' },
+    triggerAt: new Date(), expiresAt: new Date(), createdAt: new Date(), updatedAt: new Date(),
+  });
+  moods.push({ userId: 'u4', date: '2026-12-08', current: { valence: 0.3, energy: 0.6 } });
+  const refl4 = await drama.checkMilestones('u4', persona);
+  t('hint bergeser ke arah diperpanjang (apresiasi)', refl4.description.includes('apresiasi'), true);
 
   // ===== 5. Musiman =====
   console.log('\n== musiman (Ramadan / Lebaran / anniversary) ==');

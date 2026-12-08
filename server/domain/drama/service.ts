@@ -223,7 +223,27 @@ export class DramaService {
           const finaleKey = `ms-finale-${m.id}`;
           const finaleExists = await this.db.lifeEvents.findOne({ userId, dedupKey: finaleKey });
           if (!finaleExists) {
-            const ending = await this.pickEnding(userId, m);
+            const { ending, support, moodAvg } = await this.endingFor(userId);
+            try {
+              await this.db.meta
+                .updateOne(
+                  { _id: `drama:ending:${userId}:${m.id}` } as any,
+                  {
+                    $set: {
+                      value: {
+                        id: ending.id,
+                        support: Math.round(support * 100) / 100,
+                        moodAvg: Math.round(moodAvg * 100) / 100,
+                        decidedAt: new Date().toISOString(),
+                      },
+                    },
+                  },
+                  { upsert: true }
+                )
+                .catch(() => null);
+            } catch {
+              /* observability saja */
+            }
             return this.create(userId, {
               title: `Harinya: ${m.title}`,
               description: ending.finale,
@@ -233,7 +253,13 @@ export class DramaService {
               source: 'milestone',
               dedupKey: finaleKey,
               expiresInDays: 5,
-              metadata: { milestoneId: m.id, finale: true, ending: ending.id },
+              metadata: {
+                milestoneId: m.id,
+                finale: true,
+                ending: ending.id,
+                support: Math.round(support * 100) / 100,
+                moodAvg: Math.round(moodAvg * 100) / 100,
+              },
             });
           }
         }
@@ -252,8 +278,9 @@ export class DramaService {
         if (since < cadence) continue;
       }
 
-      // Ending rahasia sudah ditetapkan — refleksi mengandung bayangan halus
-      const ending = m.kind === 'deadline' ? await this.pickEnding(userId, m) : null;
+      // Foreshadow mengikuti sinyal pendampingan HARI INI — bisa bergeser
+      // seiring hubungan berubah; ending final diputus di hari-H
+      const ending = m.kind === 'deadline' ? (await this.endingFor(userId)).ending : null;
       const intensity = milestoneIntensity(Math.max(daysLeft, 1));
       const monthsLeft = Math.max(1, Math.round(daysLeft / 30));
       const description =
@@ -281,20 +308,37 @@ export class DramaService {
     return null;
   }
 
+  // ================= ENDING KONTRAK — DITULIS OLEH PERJALANAN KAMU =================
+
   /**
-   * Ending kontrak ditetapkan DIAM-DIAM sejak refleksi pertama (disimpan di
-   * meta, sekali pilih tak berubah) — di-foreshadow pelan-pelan lewat
-   * refleksi, finale terungkap saat hari-H.
+   * Ending kontrak TIDAK dikunci diam-diam di awal — DITULIS oleh
+   * bagaimana kamu menemani dia sepanjang perjalanan:
+   *
+   *   pendampingan — rasio peristiwa hidupnya yang dia ceritakan ke kamu
+   *                  (cerita_sama_user) vs yang dia lewatkan sendiri /
+   *                  berlalu diam-diam
+   *   suasana      — rata-rata valence mood 30 hari terakhir
+   *
+   * Mapping (semua ending valid — rasa berbeda, bukan menang/kalah):
+   *   ditemani baik + suasana positif → DIPERPANJANG (dia berprestasi,
+   *                                   kantor ingin dia lebih lama)
+   *   ditemani baik + masa berat      → RESIGN-FREELANCE (berani lompat
+   *                                   karena ada dukunganmu)
+   *   jarang ditemani                 → PINDAH-BANDUNG (mengikuti arah
+   *                                   hidupnya sendiri, jarak tumbuh)
+   *
+   * Refleksi meng-foreshadow ke arah sinyal HARI INI — bisa bergeser
+   * seiring hubungan berubah. Ending final diputus di hari-H.
    */
-  private async pickEnding(
-    userId: string,
-    m: LifeMilestone
-  ): Promise<{ id: string; hint: string; hintNear: string; finale: string; mood: { valence: number; energy: number } }> {
-    const metaId = `drama:ending:${userId}:${m.id}`;
+  private async endingFor(userId: string): Promise<{
+    ending: { id: string; hint: string; hintNear: string; finale: string; mood: { valence: number; energy: number } };
+    support: number;
+    moodAvg: number;
+  }> {
     const ENDINGS = [
       {
         id: 'diperpanjang',
-        hint: 'Entah kenapa aku perasaan kantor bakal butuh aku lebih lama.',
+        hint: 'Belakangan kerjaanku sering dapet apresiasi — entah kenapa aku perasaan kantor bakal butuh aku lebih lama.',
         hintNear: 'Ada firasat kontrak bakal diperpanjang — tapi aku nggak berani berharap keras-keras.',
         finale: 'HR ngabarin: kontrakku diperpanjang 1 tahun dengan kenaikan gaji. Lega luar biasa — malam ini pengen rayain kecil-kecilan sama kamu.',
         mood: { valence: 0.3, energy: 0.2 },
@@ -315,27 +359,38 @@ export class DramaService {
       },
     ];
 
+    // ===== sinyal perjalanan =====
+    let support = 0.5;
+    let moodAvg = 0;
     try {
-      const saved = await this.db.meta.findOne({ _id: metaId } as any);
-      const savedVal = (saved as any)?.value as { id: string } | undefined;
-      if (savedVal?.id) {
-        const found = ENDINGS.find((e) => e.id === savedVal.id);
-        if (found) return found;
+      const past = (await this.db.lifeEvents.find({ userId }).limit(300).toArray()).filter(
+        (e: any) => (e.status === 'resolved' || e.status === 'expired') && e.subject !== 'user'
+      );
+      if (past.length) {
+        const withUser = past.filter((e: any) => e.resolution?.kind === 'cerita_sama_user').length;
+        support = withUser / past.length;
+      }
+      const moods = await this.db.moods.find({ userId }).sort({ date: -1 }).limit(30).toArray();
+      if (moods.length) {
+        moodAvg = moods.reduce((s: number, mo: any) => s + (mo.current?.valence ?? 0), 0) / moods.length;
       }
     } catch {
-      /* fallthrough */
+      /* sinyal gagal dibaca → netral */
     }
-    const picked = ENDINGS[Math.floor(Math.random() * ENDINGS.length)];
-    try {
-      await this.db.meta.updateOne(
-        { _id: metaId } as any,
-        { $set: { value: { id: picked.id }, updatedAt: new Date() } },
-        { upsert: true }
-      );
-    } catch {
-      /* simpan gagal → tetap return (dipilih ulang jarang & tak fatal) */
-    }
-    return picked;
+
+    let id: string;
+    if (support >= 0.55 && moodAvg > -0.02) id = 'diperpanjang';
+    else if (support >= 0.55) id = 'resign-freelance';
+    else id = 'pindah-bandung';
+    const ending = ENDINGS.find((e) => e.id === id) || ENDINGS[0];
+
+    // ekror finale mengakui peran kamu — sejujurnya sinyal pendampingan
+    const tail =
+      support >= 0.55
+        ? ' Kamu dengarin mikiranku dari jauh-jauh hari — ending ini sejujurnya kita yang nulis bareng.'
+        : ' Aku harus jujur, banyak mikiranku kupendam sendiri — dari sekarang aku mau ubah itu.';
+
+    return { ending: { ...ending, finale: `${ending.finale}${tail}` }, support, moodAvg };
   }
 
   // ================= ARC LES (progres terukur) =================
