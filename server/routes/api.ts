@@ -805,13 +805,14 @@ export function createApiRouter(deps: {
       todayStart.setHours(0, 0, 0, 0);
       const weekAgo = new Date(now.getTime() - 7 * 86400_000);
 
-      const [proactiveToday, proactiveWeek, lifeWeek, moods, memories, lifeAll] = await Promise.all([
+      const [proactiveToday, proactiveWeek, lifeWeek, moods, memories, lifeAll, personaDoc] = await Promise.all([
         db.proactive.countDocuments({ userId: uid, status: 'sent', sentAt: { $gte: todayStart } }),
         db.proactive.find({ userId: uid, status: 'sent', sentAt: { $gte: weekAgo } }).sort({ sentAt: -1 }).limit(60).toArray(),
         db.lifeEvents.find({ userId: uid, createdAt: { $gte: weekAgo } }).toArray(),
         db.moods.find({ userId: uid, date: { $gte: formatDateInTz(weekAgo) } }).sort({ date: 1 }).toArray(),
         db.memories.countDocuments({ userId: uid }),
         db.lifeEvents.find({ userId: uid }).toArray(),
+        db.personas.findOne({ userId: uid }).catch(() => null),
       ]);
 
       const byType: Record<string, number> = {};
@@ -835,6 +836,15 @@ export function createApiRouter(deps: {
           label: m.current?.label,
           valence: m.current?.valence,
           emoji: m.current?.emoji,
+        })),
+        friends: (personaDoc?.selfProfile?.friends || []).map((f: any) => ({
+          name: f.name,
+          nickname: f.nickname,
+          relationship: f.relationship,
+          background: f.background || f.note || '',
+          origin: f.origin || '',
+          generated: !!f.generated,
+          birthday: f.birthday || '',
         })),
       });
     } catch (error) {

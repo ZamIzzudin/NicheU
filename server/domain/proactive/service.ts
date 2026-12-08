@@ -26,7 +26,7 @@ export class ProactiveService {
     private memoryService?: MemoryService,
     private userStateService?: UserStateService,
     private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> },
-    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void>; openLoopContext?: (userId: string) => Promise<string>; friendContext?: (persona: PersonaProfile | null) => string },
+    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void>; openLoopContext?: (userId: string) => Promise<string>; friendContext?: (userId: string, persona: PersonaProfile | null) => Promise<string> },
     private availabilityService?: { checkNow: (userId: string) => Promise<{ status: string; reason: string; freeAt?: Date; activity?: { title: string; endsAt: Date } }> },
     private weatherService?: { context: () => Promise<string> }
   ) {}
@@ -469,7 +469,7 @@ export class ProactiveService {
     }
     if (this.dramaService?.friendContext) {
       try {
-        friendCtx = this.dramaService.friendContext(persona) || '';
+        friendCtx = (await this.dramaService.friendContext(userId, persona)) || '';
       } catch { /* optional */ }
     }
 

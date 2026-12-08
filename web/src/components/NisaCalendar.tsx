@@ -74,6 +74,15 @@ interface StatsData {
   lifeActive: number;
   memories: number;
   moodTrend: Array<{ date: string; label?: string; valence?: number; emoji?: string }>;
+  friends?: Array<{
+    name: string;
+    nickname?: string;
+    relationship?: string;
+    background?: string;
+    origin?: string;
+    generated?: boolean;
+    birthday?: string;
+  }>;
 }
 
 interface AvailabilityData {
@@ -595,6 +604,27 @@ export default function NisaCalendar() {
                 <div className="text-ink-soft">
                   🧠 {stats.memories} memori jangka panjang · 🎭 {stats.lifeActive} peristiwa hidup
                 </div>
+                {stats.friends?.length ? (
+                  <div className="space-y-1.5 pt-1">
+                    <div className="text-ink-soft">👥 Kehidupan temannya juga berjalan:</div>
+                    {stats.friends.map((f) => (
+                      <div
+                        key={f.name}
+                        className="rounded-md bg-cream px-3 py-1.5 leading-snug"
+                        title={f.birthday ? `Ultah: ${f.birthday}` : undefined}
+                      >
+                        <span className="font-semibold text-brown">{f.nickname || f.name}</span>
+                        {f.relationship ? (
+                          <span className="ml-1 text-[10px] text-ink-soft">{f.relationship}</span>
+                        ) : null}
+                        {f.generated ? <span className="ml-1 text-[10px] text-sage-deep">baru</span> : null}
+                        {f.background ? (
+                          <div className="text-ink-soft">{f.background}</div>
+                        ) : null}
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : (
               <div className="text-sm text-ink-soft">Memuat denyut…</div>

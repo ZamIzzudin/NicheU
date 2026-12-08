@@ -301,7 +301,7 @@ TUGASMU sekarang: lahirkan BAB HIDUP BARU yang tumbuh dari keadaan terkini.
 
 Aturan:
 1. milestone: SATU goal/tenggat alami 60–180 hari ke depan (ISO YYYY-MM-DD), berpijak bio + peristiwa terakhir. JANGAN duplikat tema yang masih berjalan: ${milestones.map((m) => m.title).join('; ') || '(kosong)'}. Bisa ambisius kecil, bisa mendadak, bisa tumbuh dari ending terakhir.
-2. friend: OPTIONAL (sekitar 40%): ORANG BARU yang masuk hidupnya karena bab ini — teman les, PM kantor sebelah, kenalan konser, tetangga kos, alumni BANGBIT. Nama Indonesia wajar, birthday format MM-DD acak, relationship SATU dari (baik|dekat|renggang|cekcok|dekat-kembali), origin singkat. JANGAN pakai nama yang sudah ada: ${friends.map((f) => f.name).join(', ') || '-'}.
+2. friend: OPTIONAL dan JARANG (±15%): orang baru hanya kalau memang fase hidupnya membuka pertemanan baru. LEBIH SERING bab justru berputar di sekitar orang yang SUDAH ADA (perdalam relasi — mereka tidak pernah mati dalam cerita). Nama yang sudah ada: ${friends.map((f) => f.name).join(', ') || '-'}. Kalau tetap membawa orang baru: nama Indonesia wajar, birthday format MM-DD acak, relationship SATU dari (baik|dekat|renggang|cekcok|dekat-kembali), origin singkat, background 1 kalimat (latar kehidupan dia — pekerjaan/situasi).
 3. introEvent: kejadian KECIL pembuka bab — sudut pandang Nisa, natural sehari-hari, BUKAN sinetron. intensity mild atau medium.
 4. Semua bahasa Indonesia santai, khas cewek 26 tahun.
 5. Jawab HANYA JSON valid:
@@ -352,6 +352,7 @@ Aturan:
             ? parsed.friend.relationship
             : 'baik',
           origin: parsed.friend.origin ? String(parsed.friend.origin).slice(0, 120) : undefined,
+          background: parsed.friend.background ? String(parsed.friend.background).slice(0, 200) : undefined,
           generated: true,
         };
       }
@@ -940,6 +941,53 @@ Aturan:
         .catch(() => null);
     }
 
+    // ===== TEMAN HIDUP TERUS: beat teman yang DIBAHAS bareng user →
+    // relasi bisa bergeser permanen + fakta teman masuk memori jangka
+    // panjang (tabungan topik untuk cerita-cerita berikutnya)
+    if (ev.source === 'friend' && (ev.metadata as any)?.friend && kind === 'cerita_sama_user') {
+      const meta = ev.metadata as any;
+      try {
+        if (meta.relationshipAfter) {
+          await this.db.personas
+            .updateOne(
+              { userId: ev.userId, 'selfProfile.friends.name': meta.friend } as any,
+              {
+                $set: {
+                  'selfProfile.friends.$.relationship': meta.relationshipAfter,
+                  ...(meta.backgroundUpdate
+                    ? { 'selfProfile.friends.$.background': String(meta.backgroundUpdate).slice(0, 200) }
+                    : {}),
+                },
+              }
+            )
+            .catch(() => null);
+        } else if (meta.backgroundUpdate) {
+          await this.db.personas
+            .updateOne(
+              { userId: ev.userId, 'selfProfile.friends.name': meta.friend } as any,
+              { $set: { 'selfProfile.friends.$.background': String(meta.backgroundUpdate).slice(0, 200) } }
+            )
+            .catch(() => null);
+        }
+        if (meta.fact) {
+          await this.db.memories
+            .insertOne({
+              userId: ev.userId,
+              content: String(meta.fact),
+              importance: 0.6,
+              category: 'friend' as any,
+              metadata: { friend: meta.friend, source: 'arc' },
+              createdAt: new Date(),
+              updatedAt: new Date(),
+              accessCount: 0,
+            })
+            .catch(() => null);
+        }
+      } catch {
+        /* non-fatal */
+      }
+    }
+
     console.log(`🎭 [drama] ✓ ${ev.title} → ${kind}`);
     return { ...ev, status: kind === 'berlalu' ? 'expired' : 'resolved', resolution };
   }
@@ -1225,8 +1273,19 @@ Aturan:
   async checkFriendArcs(userId: string, persona: PersonaProfile | null): Promise<LifeEvent | null> {
     const friends = persona?.selfProfile?.friends || [];
     const fia = friends.find((f) => (f.nickname || f.name).toLowerCase().includes('fia'));
-    if (!fia) return null;
 
+    // ===== ARC KAKUS FIA (3 beat berjarak ≥7 hari — cerita berjenjang) =====
+    const fiaEvent = fia ? await this.fiaArc(userId) : null;
+    if (fiaEvent) return fiaEvent;
+
+    // ===== ROTASI TEMAN: ORANG LAMA TIDAK PERNAH MATI =====
+    // Kehidupan teman terus berjalan — mereka kembali muncul sebagai
+    // cerita baru (beat berikutnya), dirotasi dari yang paling lama tak
+    // terlihat. Arc selesai bukan tempat perpisahan — tabungan topik.
+    return this.checkFriendRotation(userId, persona);
+  }
+
+  private async fiaArc(userId: string): Promise<LifeEvent | null> {
     const beats = [
       {
         key: 'fia-arc-1',
@@ -1234,6 +1293,7 @@ Aturan:
         description: 'Fia menelepon malam-malam — pacarnya makin dingin & sering nyepelain. Aku dengerin sampe dia ketiduran. Capek tapi sayang sama dia.',
         intensity: 'medium' as const,
         mood: { valence: -0.08, energy: -0.05 },
+        metadata: { friend: 'Fia', beat: 1 },
       },
       {
         key: 'fia-arc-2',
@@ -1241,6 +1301,7 @@ Aturan:
         description: 'Fia tanya keras: "aku putus atau bertahan?" Aku jadi mikirin jawaban yang tepat — gak mau menyusahin, tapi gak mau dia terus sakit.',
         intensity: 'medium' as const,
         mood: { valence: -0.04, energy: 0.02 },
+        metadata: { friend: 'Fia', beat: 2 },
       },
       {
         key: 'fia-arc-3',
@@ -1248,6 +1309,13 @@ Aturan:
         description: 'Fia mutusin jalan tengah: jeda dulu, fokus dirinya. Nggak dramatis, tapi aku lega — dan sedikit belajar tentang hubungan dari samping.',
         intensity: 'medium' as const,
         mood: { valence: 0.08, energy: 0.02 },
+        metadata: {
+          friend: 'Fia',
+          beat: 3,
+          relationshipAfter: 'dekat-kembali',
+          backgroundUpdate: 'Fia ambil jeda dari pacarnya dan fokus dirinya — kondisinya makin membaik',
+          fact: 'Fia ambil jeda dari pacarnya — fokus dirinya dulu, kondisinya membaik',
+        },
       },
     ];
 
@@ -1265,6 +1333,7 @@ Aturan:
             source: 'friend',
             dedupKey: beat.key,
             expiresInDays: 4,
+            metadata: beat.metadata as any,
           });
         }
         continue;
@@ -1286,22 +1355,169 @@ Aturan:
           source: 'friend',
           dedupKey: next.key,
           expiresInDays: 4,
+          metadata: next.metadata as any,
         });
       }
     }
     return null;
   }
 
-  /** Baris kondisi teman — untuk prompt (relasi & arc yang jalan). */
-  friendContext(persona: PersonaProfile | null): string {
+  /**
+   * Rotasi kehidupan teman: satu beat pada satu waktu, jeda ≥7 hari,
+   * teman yang paling lama tak muncul naik panggung. Beat lahir dari LLM
+   * berpijak catatan teman + fakta yang sudah diingat (tabungan topik).
+   */
+  private async checkFriendRotation(userId: string, persona: PersonaProfile | null): Promise<LifeEvent | null> {
+    if (!this.client) return null;
+    const friends = (persona?.selfProfile?.friends || []).filter((f) => !!f.name);
+    if (!friends.length) return null;
+
+    // satu beat teman hidup pada satu waktu
+    const pendingFriend = await this.db.lifeEvents
+      .findOne({ userId, source: 'friend', status: { $in: ['pending', 'active'] } })
+      .catch(() => null);
+    if (pendingFriend) return null;
+
+    // jeda antar kabar teman ≥ 7 hari
+    const friendEvents = await this.db.lifeEvents
+      .find({ userId, source: 'friend' })
+      .sort({ createdAt: -1 })
+      .limit(40)
+      .toArray()
+      .catch(() => [] as LifeEvent[]);
+    if (friendEvents.length) {
+      const lastAt = Math.max(...friendEvents.map((e) => new Date(e.createdAt).getTime()));
+      if (Date.now() - lastAt < 7 * 86400_000) return null;
+    }
+
+    // rotasi: teman yang paling lama tak muncul (Fia punya arc sendiri)
+    const seenAt = new Map<string, number>();
+    for (const e of friendEvents) {
+      const name = String((e.metadata as any)?.friend || '');
+      if (!name || seenAt.has(name)) continue;
+      seenAt.set(name, new Date(e.createdAt).getTime());
+    }
+    const candidates = friends.filter((f) => !(f.nickname || f.name).toLowerCase().includes('fia'));
+    if (!candidates.length) return null;
+    candidates.sort((a, b) => (seenAt.get(a.name) || 0) - (seenAt.get(b.name) || 0));
+    const friend = candidates[0];
+    const beatN = friendEvents.filter((e) => (e.metadata as any)?.friend === friend.name).length + 1;
+
+    return this.generateFriendBeat(userId, friend, persona, beatN);
+  }
+
+  /** Satu beat kehidupan teman — LLM, berpijak catatan + fakta yang diingat. */
+  private async generateFriendBeat(
+    userId: string,
+    friend: LifeFriend,
+    persona: PersonaProfile | null,
+    beatN: number
+  ): Promise<LifeEvent | null> {
+    if (!this.client) return null;
+    try {
+      const self = (persona as any)?.selfProfile || {};
+      const others = ((self.friends || []) as LifeFriend[]).filter((f) => f.name !== friend.name).map((f) => f.name);
+      const facts = (await this.db.memories
+        .find({ userId, category: 'friend' as any })
+        .sort({ createdAt: -1 })
+        .limit(10)
+        .toArray()
+        .catch(() => [] as Memory[]))
+        .filter((m) => String((m.metadata as any)?.friend || '').toLowerCase() === friend.name.toLowerCase())
+        .slice(0, 4);
+      // kontinuitas: beat-beat terakhir bersama teman ini — cerita mereka
+      // berlanjut, bukan reset tiap kemunculan
+      const lastBeats = (await this.db.lifeEvents
+        .find({ userId, source: 'friend' })
+        .sort({ createdAt: -1 })
+        .limit(40)
+        .toArray()
+        .catch(() => [] as LifeEvent[]))
+        .filter((e) => String((e.metadata as any)?.friend || '') === friend.name)
+        .slice(0, 3)
+        .map((e) => e.title);
+
+      const res = await this.client.chat(
+        [
+          {
+            role: 'system',
+            content: `Kamu generator BEAT HIDUP TEMAN untuk simulasi "Nisa" (mobile dev Jakarta, drummer, Muslim, asam lambung). Setiap teman adalah KARAKTER UTAMA kehidupannya sendiri: punya latar belakang, punya masalah & pencapaian, dan jalan cerita mereka BERKEMBANG dari beat ke beat — tidak pernah reset, tidak pernah mati.
+
+KARAKTER yang naik panggung: ${friend.name}${friend.nickname ? ` (${friend.nickname})` : ''} — relasi saat ini: ${friend.relationship || 'baik'}.
+Latar & situasi terkini ${friend.name}: ${friend.background || friend.note || '(belum ada — tulis yang pertama, wajar & sederhana)'}. Asal: ${friend.origin || '-'}.
+Beat-beat terakhir bersama dia (LANJUTKAN cerita ini, jangan ulang): ${lastBeats.join(' | ') || '(ini beat pertama — tanpilkan latar belakangnya pelan-pelan)'}.
+Fakta yang Nisa INGAT tentang ${friend.name}: ${facts.map((f) => String(f.content).slice(0, 110)).join(' | ') || '(belum ada)'}.
+Teman lain (jangan jadi fokus): ${others.join(', ') || '-'}.
+
+TUGAS: satu beat kecil (beat ke-${beatN}) dari KEHIDUPAN ${friend.name} — kabar/ perkembangan/ajakan/konflik kecil yang menyambung cerita dia sebelumnya. Sudut pandang Nisa yang mengalaminya. Bukan sinetron.
+
+Jawab HANYA JSON:
+{"title":"...","description":"...","category":"kerja|les|sosial|keluarga|kesehatan|hubungan","intensity":"mild|medium","mood":{"valence":<-0.2..0.2>,"energy":<-0.2..0.2>},"relationshipAfter":"baik|dekat|renggang|cekcok|dekat-kembali|null","backgroundUpdate":"situasi terkini ${friend.name} dalam 1 kalimat (akan menimpa latar lama)","fact":"fakta baru ttg ${friend.name} yang layak diingat jangka panjang, atau null"}
+relationshipAfter HANYA kalau beat ini sungguh mengubah hubungan mereka. backgroundUpdate WAJIB (cerita dia bergerak). fact hanya kalau ada info baru penting.`,
+          },
+          { role: 'user', content: `Beat ke-${beatN} untuk ${friend.name}:` },
+        ],
+        { temperature: 0.95 }
+      );
+      const json = (res.content || '').match(/\{[\s\S]*\}/);
+      if (!json) return null;
+      const parsed = JSON.parse(json[0]) as any;
+      if (!parsed.title || !parsed.description) return null;
+      const clamp = (v: any) => Math.max(-0.2, Math.min(0.2, Number(v) || 0));
+      const validCats = ['kerja', 'les', 'sosial', 'keluarga', 'kesehatan', 'hubungan'];
+      const relAfter = ['baik', 'dekat', 'renggang', 'cekcok', 'dekat-kembali'].includes(parsed.relationshipAfter)
+        ? parsed.relationshipAfter
+        : undefined;
+
+      return this.create(userId, {
+        title: String(parsed.title).slice(0, 100),
+        description: String(parsed.description).slice(0, 350),
+        category: validCats.includes(parsed.category) ? parsed.category : 'sosial',
+        intensity: parsed.intensity === 'medium' ? 'medium' : 'mild',
+        mood: { valence: clamp(parsed.mood?.valence), energy: clamp(parsed.mood?.energy) },
+        source: 'friend',
+        dedupKey: `friendbeat-${friend.name.toLowerCase().replace(/[^a-z0-9]+/g, '')}-${beatN}`,
+        expiresInDays: 5,
+        metadata: {
+          friend: friend.name,
+          beat: beatN,
+          relationshipAfter: relAfter,
+          backgroundUpdate: parsed.backgroundUpdate ? String(parsed.backgroundUpdate).slice(0, 200) : undefined,
+          fact: parsed.fact ? String(parsed.fact).slice(0, 160) : undefined,
+        },
+      });
+    } catch {
+      return null;
+    }
+  }
+
+  /**
+   * Baris kondisi teman — untuk prompt: relasi saat ini, asal-usul,
+   * dan FAKTA yang dia ingat tentang mereka (tabungan topik, tumbuh
+   * dari beat & obrolan yang sudah dibahas bareng user).
+   */
+  async friendContext(userId: string, persona: PersonaProfile | null): Promise<string> {
     const friends = persona?.selfProfile?.friends || [];
     if (!friends.length) return '';
-    const parts = friends.slice(0, 5).map((f) => {
+    const parts = friends.slice(0, 6).map((f) => {
       const rel = f.relationship ? ` (${f.relationship})` : '';
-      const from = f.origin ? ` — ${f.origin}` : '';
-      return `${f.nickname || f.name}${rel}${from}`;
+      const desc = f.background || f.note || f.origin || '';
+      return `${f.nickname || f.name}${rel}${desc ? ` — ${desc}` : ''}`;
     });
-    return `Sahabatmu & kondisinya: ${parts.join(', ')}. Fia lagi drama sama pacarnya — kamu tempat curhatnya.`;
+    let factsLine = '';
+    try {
+      const facts = await this.db.memories
+        .find({ userId, category: 'friend' as any })
+        .sort({ createdAt: -1 })
+        .limit(6)
+        .toArray();
+      if (facts.length) {
+        factsLine = ` Fakta teman yang kamu INGAT: ${facts.map((f: any) => String(f.content).slice(0, 90)).join(' | ')}.`;
+      }
+    } catch {
+      /* optional */
+    }
+    return `Sahabatmu & kondisinya: ${parts.join(', ')}.${factsLine} Fia lagi drama sama pacarnya — kamu tempat curhatnya.`;
   }
 
   // ================= REVISI KEYAKINAN DIRI =================

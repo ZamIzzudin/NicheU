@@ -523,7 +523,7 @@ Return ONLY JSON object:
     {
       "content": "short factual memory",
       "importance": 0.0,
-      "category": "preference|fact|event|relationship|task|goal",
+      "category": "preference|fact|event|relationship|task|goal|friend",
       "metadata": {}
     }
   ],
@@ -539,6 +539,9 @@ Rules:
 - Only keep durable facts useful later.
 - Ignore greetings and temporary small talk.
 - importance 0-1; >= ${env.memoryImportanceThreshold} is worth storing.
+- Facts about the partner's FRIENDS/FAMILY (their life, habits, milestones,
+  relationship changes) use category "friend" with metadata {"friend": "<nama>"}
+  — contoh: "Tika dapet beasiswa S2", "Bila pindah kos", "kakak Nelly hamil anak kedua".
 - If nothing important, memories=[] and confidence low.
 - "userStatus" is DIFFERENT from memories: capture the user's CURRENT condition
   (where they are, what they are doing, how they are) even though it is temporary.

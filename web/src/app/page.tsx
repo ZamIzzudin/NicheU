@@ -498,6 +498,7 @@ const CATEGORY_LABEL: Record<MemoryCategory, string> = {
   task: 'Tugas',
   goal: 'Tujuan',
   self: '🧠 Diri Nisa',
+  friend: '👥 Teman',
 };
 
 function importancePill(importance: number): string {

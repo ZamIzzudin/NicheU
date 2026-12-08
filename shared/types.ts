@@ -7,7 +7,8 @@ export type MemoryCategory =
   | 'relationship'
   | 'task'
   | 'goal'
-  | 'self';
+  | 'self'
+  | 'friend';
 
 export type ToolCategory = 'productivity' | 'information' | 'lifestyle' | 'relationship' | 'system' | 'custom' | 'life';
 
@@ -257,6 +258,9 @@ export interface LifeFriend {
   origin?: string;
   /** Teman yang lahir dari mesin bab (bukan seed awal). */
   generated?: boolean;
+  /** Latar & situasi terkini kehidupan TEMAN (pekerjaan, kondisi,
+   *  jalan cerita mereka) — ber evolusi tiap beat yang dibahas. */
+  background?: string;
 }
 
 /** Tanggal bersejarah dalam setahun (MM-DD) yang Nisa kenang tiap tahun. */

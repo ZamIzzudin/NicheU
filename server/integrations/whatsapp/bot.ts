@@ -1489,7 +1489,7 @@ export class WhatsAppBot {
       dramaContext = await this.dramaService
         .activeContext(userId)
         .catch(() => undefined);
-      const friendCtx = this.dramaService.friendContext(persona) || '';
+      const friendCtx = (await this.dramaService.friendContext(userId, persona).catch(() => '')) || '';
       if (friendCtx) {
         dramaContext = `${dramaContext ? `${dramaContext}\n` : ''}${friendCtx}`;
       }

@@ -361,7 +361,7 @@ const persona = {
 
   // ===== 9. friendContext =====
   console.log('\n== friendContext ==');
-  const fctx = drama.friendContext(persona);
+  const fctx = await drama.friendContext('u1', persona);
   t('memuat relasi teman', fctx.includes('Bila (dekat)') && fctx.includes('Fia (cekcok)'), true);
   t('menyebut Fia drama pacar', /Fia lagi drama/.test(fctx), true);
 

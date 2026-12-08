@@ -220,7 +220,7 @@ const persona = { selfProfile: personaDocs[0].selfProfile };
   t('LLM gagal → friksi pool fallback tetap lahir', !!evPool && evPool.title !== 'Laptop kantor mulai lemot parah', true);
 
   console.log('\n== friendContext mengenal pendatang baru ==');
-  const fctx = drama.friendContext(personaDoc);
+  const fctx = await drama.friendContext('u1', personaDoc);
   t('Rani muncul di konteks prompt', fctx.includes('Ran (dekat)'), true);
   t('origin Rani ikut terbawa', fctx.includes('kelas les'), true);
 
