@@ -104,15 +104,20 @@ const persona = {
       ['Suka makanan Jepang (ramen, sushi) dan Korea. Sering hangout ke cafe atau jalan-jalan ke perpustakaan/toko buku; liburan favorit ke Bandung dan Jogja.', 6, 'preference'],
       ['Kepribadianku campuran: kadang serius banget pas diskusi topik berat (kondisi mental, perjalanan hidup), kadang ceria kacau kayak anak kecil.', 7, 'fact'],
     ];
-    // Idempotent: hapus memori self lama lalu insert fresh
-    await db.collection('memories').deleteMany({ userId, category: 'self' });
-    for (const [content, importance, category] of selfMemories) {
+    // Kategori WAJIB 'self' — memori tentang HIDUP NISA sendiri (bukan user).
+    // Subtype natural (fact/event/preference) disimpan di metadata.subtype.
+    // Idempotent: hapus memori self lama (kategori ATAU metadata.about) lalu insert fresh.
+    await db.collection('memories').deleteMany({
+      userId,
+      $or: [{ category: 'self' }, { 'metadata.about': 'self' }],
+    });
+    for (const [content, importance, subtype] of selfMemories) {
       await db.collection('memories').insertOne({
         userId,
         content,
         importance,
-        category,
-        metadata: { about: 'self', source: 'seed' },
+        category: 'self',
+        metadata: { about: 'self', subtype, source: 'seed' },
         accessCount: 0,
         createdAt: now,
         updatedAt: now,

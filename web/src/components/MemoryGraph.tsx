@@ -28,7 +28,7 @@ const CATEGORY_COLORS: Record<string, string> = {
 };
 
 function colorOf(n: GraphNode): string {
-  if (n.category === 'self') return CATEGORY_COLORS.self;
+  if (n.about === 'self' || n.category === 'self') return CATEGORY_COLORS.self;
   return CATEGORY_COLORS[n.category] || '#9c8e7e';
 }
 

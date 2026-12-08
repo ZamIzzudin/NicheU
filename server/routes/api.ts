@@ -685,14 +685,14 @@ export function createApiRouter(deps: {
         label: (mem.content || '').slice(0, 90),
         category: mem.category,
         importance: mem.importance,
-        about: mem.category === 'self' ? 'self' : 'user',
+        about: mem.category === 'self' || mem.metadata?.about === 'self' ? 'self' : 'user',
         createdAt: mem.createdAt,
       }));
 
       // Edge: cosine similarity antar embedding (> threshold) + token overlap fallback
       const links: Array<{ source: string; target: string; weight: number }> = [];
       const withEmb = memories.filter((m) => m.embedding?.length);
-      const COS_THRESHOLD = 0.55;
+      const COS_THRESHOLD = 0.5;
       for (let i = 0; i < withEmb.length; i++) {
         for (let j = i + 1; j < withEmb.length; j++) {
           const w = cosine(withEmb[i].embedding!, withEmb[j].embedding!);
