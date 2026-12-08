@@ -51,6 +51,25 @@ export default function Home() {
 
 /* ============================== MOOD ============================== */
 
+/* jumlah kolom stepper riwayat — harus sinkron dengan class grid
+   (grid-cols-2 md:grid-cols-3 xl:grid-cols-4) di MoodPanel */
+function useGridCols(): number {
+  const [cols, setCols] = useState(2);
+  useEffect(() => {
+    const md = window.matchMedia('(min-width: 768px)');
+    const xl = window.matchMedia('(min-width: 1280px)');
+    const update = () => setCols(xl.matches ? 4 : md.matches ? 3 : 2);
+    update();
+    md.addEventListener('change', update);
+    xl.addEventListener('change', update);
+    return () => {
+      md.removeEventListener('change', update);
+      xl.removeEventListener('change', update);
+    };
+  }, []);
+  return cols;
+}
+
 function MoodPanel() {
   const [mood, setMood] = useState<DailyMood | null>(null);
   const [history, setHistory] = useState<DailyMood[]>([]);
@@ -60,6 +79,7 @@ function MoodPanel() {
   const [note, setNote] = useState('');
   const [valence, setValence] = useState(0.1);
   const [energy, setEnergy] = useState(0.45);
+  const gridCols = useGridCols();
 
   const load = async () => {
     setLoading(true);
@@ -220,7 +240,8 @@ function MoodPanel() {
         </div>
       </Card>
 
-      {/* Riwayat hari ini — stepper vertikal yang mengular ke kolom berikutnya */}
+      {/* Riwayat hari ini — stepper horizontal mengular: menyusur baris ke kanan,
+          di ujung baris belok turun, lanjut ke baris berikutnya */}
       <Card>
         <h3 className="mb-4 font-display text-xl font-bold text-brown">Riwayat mood hari ini</h3>
         {mood.history?.length ? (
@@ -229,71 +250,83 @@ function MoodPanel() {
             const ordered = [...mood.history].sort(
               (a, b) => +new Date(a.at) - +new Date(b.at)
             ); // kronologis: pagi → sekarang
-            const half = Math.ceil(ordered.length / 2);
-            const cols = ordered.length <= 6 ? [ordered] : [ordered.slice(0, half), ordered.slice(half)];
             const fmt = (at: string | Date) =>
               new Date(at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
             return (
-              <div className="grid grid-cols-1 gap-x-8 gap-y-8 md:grid-cols-2">
-                {cols.map((col, ci) => {
-                  const base = ci === 0 ? 0 : half;
+              <div className="grid grid-cols-2 gap-x-6 gap-y-8 md:grid-cols-3 xl:grid-cols-4">
+                {ordered.map((h, i) => {
+                  const isLast = i === ordered.length - 1;
+                  const isRowEnd = (i + 1) % gridCols === 0;
+                  const turnDown = isRowEnd && !isLast; // ujung baris → ular belok turun
                   return (
-                    <div key={ci} className="relative pb-4">
-                      {/* rel stepper */}
-                      <div aria-hidden className="absolute inset-y-0 left-[6.5px] w-px bg-ink/10" />
-                      {/* ekor ular: rail melengkung di ujung tiap kolom */}
-                      <svg
+                    <div key={i} className="relative pt-5">
+                      {/* rail horizontal — selalu menyusur ke kanan */}
+                      <div
                         aria-hidden
-                        viewBox="0 0 14 14"
-                        width="14"
-                        height="14"
-                        className="absolute bottom-[-13px] left-[5px]"
-                      >
-                        <path
-                          d="M 1 0 V 6 A 5 5 0 1 1 6 1"
-                          fill="none"
-                          stroke="currentColor"
-                          strokeWidth="1.5"
-                          className="text-ink/15"
+                        className="absolute right-[-24px] left-[7px] top-[6.5px] h-px bg-ink/10"
+                      />
+                      {/* belokan turun di ujung baris */}
+                      {turnDown ? (
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 14 14"
+                          width="14"
+                          height="14"
+                          className="absolute right-[-38px] top-[6px]"
+                        >
+                          <path
+                            d="M 0 0 A 6 6 0 0 1 6 6 V 10"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            className="text-ink/15"
+                          />
+                        </svg>
+                      ) : null}
+                      {/* ekor ular melingkar di item terakhir */}
+                      {isLast ? (
+                        <svg
+                          aria-hidden
+                          viewBox="0 0 14 14"
+                          width="14"
+                          height="14"
+                          className="absolute right-[-38px] top-[6px]"
+                        >
+                          <path
+                            d="M 0 0 A 6 6 0 0 1 6 6 C 6 10, 1 10, 1 6"
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth="1.5"
+                            className="text-ink/15"
+                          />
+                        </svg>
+                      ) : null}
+                      {/* titik mood di atas rail */}
+                      <span className="absolute left-0 top-0 z-10 flex h-3.5 w-3.5">
+                        {isLast ? (
+                          <span
+                            className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-40"
+                            style={{ backgroundColor: h.color }}
+                          />
+                        ) : null}
+                        <span
+                          className="relative inline-flex h-3.5 w-3.5 rounded-full"
+                          style={{ backgroundColor: h.color }}
                         />
-                      </svg>
-                      <div className="space-y-4">
-                        {col.map((h, idx) => {
-                          const isLatest = base + idx === ordered.length - 1;
-                          return (
-                            <div key={base + idx} className="flex items-start gap-3">
-                              <span className="relative z-10 mt-1 flex h-3.5 w-3.5 shrink-0">
-                                {isLatest ? (
-                                  <span
-                                    className="absolute inline-flex h-full w-full animate-ping rounded-full opacity-40"
-                                    style={{ backgroundColor: h.color }}
-                                  />
-                                ) : null}
-                                <span
-                                  className="relative inline-flex h-3.5 w-3.5 rounded-full"
-                                  style={{ backgroundColor: h.color }}
-                                />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-                                  <span className="text-base leading-none">{h.emoji}</span>
-                                  <span className="text-sm font-semibold capitalize text-brown">{h.label}</span>
-                                  {isLatest ? (
-                                    <span className="mini-pill bg-coral-pale text-coral">sekarang</span>
-                                  ) : null}
-                                  <span className="ml-auto text-[11px] tabular-nums text-ink-soft/70">
-                                    {fmt(h.at)}
-                                  </span>
-                                </div>
-                                <p className="mt-0.5 text-xs text-ink-soft">
-                                  {h.note ? `${h.note} · ` : ''}
-                                  <span className="text-ink-soft/60">{h.source}</span>
-                                </p>
-                              </div>
-                            </div>
-                          );
-                        })}
+                      </span>
+                      {/* konten di bawah rail */}
+                      <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
+                        <span className="text-base leading-none">{h.emoji}</span>
+                        <span className="text-sm font-semibold capitalize text-brown">{h.label}</span>
+                        {isLast ? (
+                          <span className="mini-pill bg-coral-pale text-coral">sekarang</span>
+                        ) : null}
                       </div>
+                      <div className="text-[11px] tabular-nums text-ink-soft/70">{fmt(h.at)}</div>
+                      <p className="mt-0.5 line-clamp-2 text-xs text-ink-soft">
+                        {h.note ? `${h.note} · ` : ''}
+                        <span className="text-ink-soft/60">{h.source}</span>
+                      </p>
                     </div>
                   );
                 })}
