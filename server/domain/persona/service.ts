@@ -197,6 +197,7 @@ Language can be Indonesian. If missing fields, invent gentle defaults for a warm
     timeContext?: string;
     agendaContext?: string;
     dramaContext?: string;
+    weatherContext?: string;
   }): string {
     const p = parts.persona;
     const self = p?.selfProfile;
@@ -275,6 +276,7 @@ ${parts.moodContext ? `Mood harianmu sekarang:\n${parts.moodContext}` : ''}
 ${parts.scheduleContext ? `Jadwal/aktivitas harianmu (bandingkan dengan jam SEKARANG di atas):\n${parts.scheduleContext}` : ''}
 ${parts.agendaContext ? `${parts.agendaContext}` : ''}
 ${parts.dramaContext ? `\n${parts.dramaContext}\n` : ''}
+${parts.weatherContext ? `\n${parts.weatherContext}\n` : ''}
 ${parts.reminderContext ? `${parts.reminderContext}\n` : ''}
 ${parts.botCatalog ? `Bot automation aktif (pilih yang cocok, jangan sebut teknis ke user):\n${parts.botCatalog}\n` : ''}
 ${parts.memoryContext ? `Memori jangka panjang relevan tentang user:\n${parts.memoryContext}` : ''}

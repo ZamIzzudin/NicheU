@@ -95,9 +95,17 @@ export class JobScheduler {
         await this.dramaService.checkBirthdays(userId, persona, this.agendaService).catch(() => null);
         await this.dramaService.checkMilestones(userId, persona).catch(() => null);
         await this.dramaService.checkLesArc(userId).catch(() => null);
+        await this.dramaService.checkSeasonal(userId, persona, this.agendaService).catch(() => null);
+        await this.dramaService.checkFriendArcs(userId, persona).catch(() => null);
         await this.dramaService.dailyRoll(userId, persona, schedule).catch(() => null);
+        const askedN = await this.dramaService.checkUserEvents(userId).catch(() => 0);
         const resolvedN = await this.dramaService.sweep(userId).catch(() => 0);
         if (resolvedN > 0) console.log(`🎭 ${resolvedN} peristiwa hidup terselesaikan`);
+        if (askedN > 0) console.log(`🎭 ${askedN} kejadian hidup user layak ditanyakan`);
+
+        // Revisi keyakinan diri — dia sadar "kok aku berubah pikiran"
+        // (sekali/malam, LLM menilai pasangan memori lama↔baru)
+        await this.dramaService.checkBeliefShifts(userId).catch(() => null);
       }
 
       // KEHIDUPAN NYATA: antrean balasan yang jatuh tempo — Nisa baru

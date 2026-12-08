@@ -17,6 +17,7 @@ import { AgendaService } from './domain/agenda/service';
 import { TopicService } from './domain/topics/service';
 import { DramaService } from './domain/drama/service';
 import { AvailabilityService } from './domain/availability/service';
+import { WeatherService } from './domain/weather/service';
 import { WhatsAppBot } from './integrations/whatsapp/bot';
 import { JobScheduler } from './jobs/scheduler';
 import { createApiRouter } from './routes/api';
@@ -47,8 +48,9 @@ async function main() {
   const agendaService = new AgendaService(db);
   const topicService = new TopicService(db, client, agendaService);
   const moodService = new MoodService(db, client);
-  const dramaService = new DramaService(db, moodService);
+  const dramaService = new DramaService(db, moodService, client);
   const availabilityService = new AvailabilityService(db);
+  const weatherService = new WeatherService();
   const scheduleService = new ScheduleService(db, client, agendaService, memoryService);
   const conversationService = new ConversationService(db, client, memoryService);
   const reminderService = new ReminderService(db, client);
@@ -65,7 +67,8 @@ async function main() {
     userStateService,
     topicService,
     dramaService,
-    availabilityService
+    availabilityService,
+    weatherService
   );
   await proactiveService.init();
   console.log('✓ Proactive service ready\n');
@@ -112,7 +115,8 @@ async function main() {
       agendaService,
       topicService,
       dramaService,
-      availabilityService
+      availabilityService,
+      weatherService
     );
     await whatsappBot.start();
     console.log('✓ WhatsApp bot started\n');

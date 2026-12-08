@@ -70,6 +70,7 @@ import { AgendaService } from '../../domain/agenda/service';
 import { TopicService } from '../../domain/topics/service';
 import { DramaService } from '../../domain/drama/service';
 import { AvailabilityService } from '../../domain/availability/service';
+import { WeatherService } from '../../domain/weather/service';
 import { sanitizeEmojis } from '../../utils/emoji';
 import { env } from '../../config/env';
 import { extractDocumentText } from '../../utils/documents';
@@ -155,7 +156,8 @@ export class WhatsAppBot {
     private agendaService?: AgendaService,
     private topicsService?: TopicService,
     private dramaService?: DramaService,
-    private availabilityService?: AvailabilityService
+    private availabilityService?: AvailabilityService,
+    private weatherService?: { context: () => Promise<string> }
   ) {}
 
   async start(): Promise<void> {
@@ -1480,12 +1482,23 @@ export class WhatsAppBot {
         .catch(() => undefined);
     }
 
-    // Konteks drama: hal yang LAGI dia alami/mikirin (friksi & arc).
+    // Konteks drama: hal yang LAGI dia alami/mikirin (friksi & arc) +
+    // kondisi sahabat (relasi & arc teman yang jalan).
     let dramaContext: string | undefined;
     if (this.dramaService) {
       dramaContext = await this.dramaService
         .activeContext(userId)
         .catch(() => undefined);
+      const friendCtx = this.dramaService.friendContext(persona) || '';
+      if (friendCtx) {
+        dramaContext = `${dramaContext ? `${dramaContext}\n` : ''}${friendCtx}`;
+      }
+    }
+
+    // Cuaca nyata Jakarta — bahan cerita natural (commute, jemuran, AC).
+    let weatherContext: string | undefined;
+    if (this.weatherService) {
+      weatherContext = (await this.weatherService.context().catch(() => '')) || undefined;
     }
 
     const systemPrompt = this.personaService.buildSystemPrompt({
@@ -1499,6 +1512,7 @@ export class WhatsAppBot {
       timeContext: clock.promptBlock,
       agendaContext,
       dramaContext,
+      weatherContext,
     });
 
     const turnHistory: Message[] = [{ role: 'system', content: systemPrompt }];

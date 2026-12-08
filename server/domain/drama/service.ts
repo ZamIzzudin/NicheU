@@ -9,6 +9,7 @@ import {
 } from '../../../shared/types';
 import { ObjectId } from 'mongodb';
 import { Database } from '../../db/mongo';
+import { env } from '../../config/env';
 import { AgendaService } from '../agenda/service';
 import { MoodService } from '../mood/service';
 import { formatDateInTz } from '../../utils/time';
@@ -97,7 +98,8 @@ function addDays(d: Date, n: number): Date {
 export class DramaService {
   constructor(
     private db: Database,
-    private moodService?: MoodService
+    private moodService?: MoodService,
+    private client?: { chat: (messages: Array<{ role: any; content: string }>, opts?: any) => Promise<{ content: string }> }
   ) {}
 
   // ================= GENERATOR HARIAN =================
@@ -122,12 +124,38 @@ export class DramaService {
     });
     if (rolledToday > 0) return null;
 
+    // ===== DRAMA BUDGET: hidup bergelombang, bukan sinetron harian =====
+    // 1) Kuota friksi generator per minggu (default 6)
+    const weekAgo = new Date(Date.now() - 7 * 86400_000);
+    const weekly = await this.db.lifeEvents.countDocuments({
+      userId,
+      source: 'generator',
+      createdAt: { $gte: weekAgo },
+    });
+    if (weekly >= env.dramaWeeklyBudget) return null;
+
+    // 2) Cooldown kategori: kategori yang baru muncul < 10 hari → skip
+    const recentCats = await this.db.lifeEvents
+      .find({ userId, source: 'generator', createdAt: { $gte: new Date(Date.now() - env.dramaCategoryCooldownDays * 86400_000) } })
+      .toArray();
+    const cooldownCats = new Set(recentCats.map((e) => e.category));
+
+    // 3) Pasca-major: peristiwa besar baru selesai ≤ 2 hari → kesempatan
+    //    dikurangi (dia masih "mengulum" rasa, hidup dulu tenang)
+    const recentMajor = await this.db.lifeEvents.countDocuments({
+      userId,
+      intensity: 'major',
+      status: { $in: ['resolved', 'expired'] },
+      updatedAt: { $gte: new Date(Date.now() - 2 * 86400_000) },
+    });
+    const calmFactor = recentMajor > 0 ? 0.5 : 1;
+
     // ~45% kemungkinan hari lahir friksi; hari SABTU/MINGGU lebih jarang
     const weekday = new Date().getDay();
-    const chance = weekday === 0 || weekday === 6 ? 0.3 : 0.45;
+    const chance = (weekday === 0 || weekday === 6 ? 0.3 : 0.45) * calmFactor;
     if (Math.random() > chance) return null;
 
-    const category = this.pickCategory(schedule);
+    const category = this.pickCategory(schedule, cooldownCats);
     const pool = POOL[category];
     if (!pool?.length) return null;
 
@@ -148,7 +176,7 @@ export class DramaService {
     });
   }
 
-  private pickCategory(schedule: DailySchedule | null): LifeEventCategory {
+  private pickCategory(schedule: DailySchedule | null, cooldownCats: Set<string> = new Set()): LifeEventCategory {
     const text = (schedule?.activities || [])
       .map((a) => `${a.title} ${a.description || ''}`)
       .join(' ')
@@ -164,7 +192,8 @@ export class DramaService {
       ['keluarga', 0.14],
       ['kesehatan', 0.1],
       ['hubungan', 0.08],
-    ];
+    ].filter(([cat]) => !cooldownCats.has(cat as string)) as Array<[LifeEventCategory, number]>;
+    if (!weights.length) return 'lainnya';
     let r = Math.random();
     for (const [cat, w] of weights) {
       r -= w;
@@ -188,6 +217,29 @@ export class DramaService {
       const daysLeft = Math.ceil((target.getTime() - now.getTime()) / 86400000);
       if (daysLeft < -30) continue; // sudah lampau jauh
 
+      // ===== FINALE: hari-H sudah lewat → ending terungkap =====
+      if (daysLeft <= 0) {
+        if (m.kind === 'deadline') {
+          const finaleKey = `ms-finale-${m.id}`;
+          const finaleExists = await this.db.lifeEvents.findOne({ userId, dedupKey: finaleKey });
+          if (!finaleExists) {
+            const ending = await this.pickEnding(userId, m);
+            return this.create(userId, {
+              title: `Harinya: ${m.title}`,
+              description: ending.finale,
+              category: 'milestone',
+              intensity: 'major',
+              mood: ending.mood,
+              source: 'milestone',
+              dedupKey: finaleKey,
+              expiresInDays: 5,
+              metadata: { milestoneId: m.id, finale: true, ending: ending.id },
+            });
+          }
+        }
+        continue;
+      }
+
       const dedupKey = `ms-${m.id}`;
       const last = await this.db.lifeEvents
         .find({ userId, dedupKey })
@@ -200,14 +252,16 @@ export class DramaService {
         if (since < cadence) continue;
       }
 
+      // Ending rahasia sudah ditetapkan — refleksi mengandung bayangan halus
+      const ending = m.kind === 'deadline' ? await this.pickEnding(userId, m) : null;
       const intensity = milestoneIntensity(Math.max(daysLeft, 1));
       const monthsLeft = Math.max(1, Math.round(daysLeft / 30));
       const description =
         daysLeft > 90
-          ? `${m.description || m.title} — masih ${monthsLeft} bulan lagi, tapi kadang kepikiran sendiri pas lagi senggang.`
+          ? `${m.description || m.title} — masih ${monthsLeft} bulan lagi, tapi kadang kepikiran sendiri pas lagi senggang.${ending ? ` ${ending.hint}` : ''}`
           : daysLeft > 30
-            ? `${m.description || m.title} — tinggal ${monthsLeft} bulan. Mulai mikin-mikirin pilihan, kadang bikin deg-degan.`
-            : `${m.description || m.title} — tinggal ${daysLeft} hari. Ini lagi nemenin pikiranku tiap hari.`;
+            ? `${m.description || m.title} — tinggal ${monthsLeft} bulan. Mulai mikin-mikirin pilihan, kadang bikin deg-degan.${ending ? ` ${ending.hint}` : ''}`
+            : `${m.description || m.title} — tinggal ${daysLeft} hari. Ini lagi nemenin pikiranku tiap hari.${ending ? ` ${ending.hintNear}` : ''}`;
 
       return this.create(userId, {
         title: `Mikirin: ${m.title}`,
@@ -225,6 +279,63 @@ export class DramaService {
       });
     }
     return null;
+  }
+
+  /**
+   * Ending kontrak ditetapkan DIAM-DIAM sejak refleksi pertama (disimpan di
+   * meta, sekali pilih tak berubah) — di-foreshadow pelan-pelan lewat
+   * refleksi, finale terungkap saat hari-H.
+   */
+  private async pickEnding(
+    userId: string,
+    m: LifeMilestone
+  ): Promise<{ id: string; hint: string; hintNear: string; finale: string; mood: { valence: number; energy: number } }> {
+    const metaId = `drama:ending:${userId}:${m.id}`;
+    const ENDINGS = [
+      {
+        id: 'diperpanjang',
+        hint: 'Entah kenapa aku perasaan kantor bakal butuh aku lebih lama.',
+        hintNear: 'Ada firasat kontrak bakal diperpanjang — tapi aku nggak berani berharap keras-keras.',
+        finale: 'HR ngabarin: kontrakku diperpanjang 1 tahun dengan kenaikan gaji. Lega luar biasa — malam ini pengen rayain kecil-kecilan sama kamu.',
+        mood: { valence: 0.3, energy: 0.2 },
+      },
+      {
+        id: 'resign-freelance',
+        hint: 'Belakangan aku sering ngelirik lowongan remote — kayaknya aku cocok coba freelance.',
+        hintNear: 'Aku udah diam-diam siapin portofolio. Kalau kontrak gak diperpanjang, aku mau coba jadi freelance mobile dev.',
+        finale: 'Kontrak gak diperpanjang — tapi aku udah siapin ini diam-diam: aku jadi freelance mobile dev, project pertama dari kontak BANGBIT lama. Seru sekaligus nyeri.',
+        mood: { valence: -0.1, energy: 0.18 },
+      },
+      {
+        id: 'pindah-bandung',
+        hint: 'Aku ngelirik hidup di Bandung lagi — udah kangen kota itu lama.',
+        hintNear: 'Ada tawaran kerja di Bandung yang aku apply diam-diam. Kalau lolos, hidup kita bakal berubah bentuk.',
+        finale: 'Aku lolos posisi mobile dev di Bandung — mulai bulan depan pindah. Jauh dari kamu, tapi weekend Jakarta-Bandung jadi lebih berarti. Takut dan excited barengan.',
+        mood: { valence: -0.06, energy: 0.22 },
+      },
+    ];
+
+    try {
+      const saved = await this.db.meta.findOne({ _id: metaId } as any);
+      const savedVal = (saved as any)?.value as { id: string } | undefined;
+      if (savedVal?.id) {
+        const found = ENDINGS.find((e) => e.id === savedVal.id);
+        if (found) return found;
+      }
+    } catch {
+      /* fallthrough */
+    }
+    const picked = ENDINGS[Math.floor(Math.random() * ENDINGS.length)];
+    try {
+      await this.db.meta.updateOne(
+        { _id: metaId } as any,
+        { $set: { value: { id: picked.id }, updatedAt: new Date() } },
+        { upsert: true }
+      );
+    } catch {
+      /* simpan gagal → tetap return (dipilih ulang jarang & tak fatal) */
+    }
+    return picked;
   }
 
   // ================= ARC LES (progres terukur) =================
@@ -376,6 +487,8 @@ export class DramaService {
       dedupKey?: string;
       expiresInDays?: number;
       metadata?: Record<string, unknown>;
+      /** Peristiwa tentang hidup USER (bukan Nisa) — dia mengikuti ceritanya. */
+      subject?: 'nisa' | 'user';
     }
   ): Promise<LifeEvent> {
     const now = new Date();
@@ -389,6 +502,7 @@ export class DramaService {
       expiresAt: addDays(now, input.expiresInDays ?? 3),
       status: 'pending',
       source: input.source || 'agent',
+      subject: input.subject || 'nisa',
       dedupKey: input.dedupKey,
       metadata: { ...(input.mood ? { mood: input.mood } : {}), ...(input.metadata || {}) },
       createdAt: now,
@@ -464,6 +578,37 @@ export class DramaService {
         .applyLifeEvent(ev.userId, ev.title, resolution.moodEffect, ev.intensity)
         .catch(() => null);
     }
+    // ===== KONSEKUENSI ARC: ending bercabang mengubah dunia =====
+    if (ev.dedupKey === 'les-arc-24' && kind !== 'berlalu') {
+      const neg = /cukup sampe|cukup dulu|gagal|mundur|belum|ulang|repeat|kurang|di bawah|tidak lulus|nggak lulus/i.test(outcome);
+      const exists = await this.db.lifeEvents.findOne({ userId: ev.userId, dedupKey: neg ? 'les-setback' : 'les-advance' });
+      if (!exists) {
+        if (neg) {
+          await this.create(ev.userId, {
+            title: 'Arc minder: hasil evaluasi les kurang',
+            description: 'Hasil evaluasi akhir les kurang memuaskan — beberapa modul disarankan diulang. Aku minder & mikirin apakah target conversation-lancar terlalu ambisius.',
+            category: 'les',
+            intensity: 'medium',
+            mood: { valence: -0.12, energy: -0.05 },
+            source: 'arc',
+            dedupKey: 'les-setback',
+            expiresInDays: 14,
+          });
+        } else {
+          await this.create(ev.userId, {
+            title: 'Lulus! Mikirin kelas advance',
+            description: 'Alhamdulillah evaluasi akhir lulus — pronunciation & conversation dinilai membaik. Sekarang mikirin mendaftar kelas advance & nunggu jadwal baru dari tempat les.',
+            category: 'les',
+            intensity: 'medium',
+            mood: { valence: 0.18, energy: 0.08 },
+            source: 'arc',
+            dedupKey: 'les-advance',
+            expiresInDays: 7,
+          });
+        }
+      }
+    }
+
     console.log(`🎭 [drama] ✓ ${ev.title} → ${kind}`);
     return { ...ev, status: kind === 'berlalu' ? 'expired' : 'resolved', resolution };
   }
@@ -477,13 +622,30 @@ export class DramaService {
       .toArray();
     if (!events.length) return '';
 
-    const lines = ['Hal yang LAGI kamu alami / mikirin sendiri (bahan cerita hidupmu — angkat SECARA NATURAL kalau pas, jangan dump semuanya sekaligus, jangan sebut sebagai "event"/"sistem"):'];
-    for (const ev of events) {
-      lines.push(
-        `- ${ev.title}${ev.description ? ` — ${ev.description}` : ''} ${ev.status === 'active' ? '(sudah sempat kamu ceritakan ke dia)' : ''}`
-      );
+    const mine = events.filter((e) => (e.subject || 'nisa') === 'nisa');
+    const his = events.filter((e) => e.subject === 'user');
+    const lines: string[] = [];
+
+    if (mine.length) {
+      lines.push('Hal yang LAGI kamu alami / mikirin sendiri (bahan cerita hidupmu — angkat SECARA NATURAL kalau pas, jangan dump semuanya sekaligus, jangan sebut sebagai "event"/"sistem"):');
+      for (const ev of mine) {
+        lines.push(
+          `- ${ev.title}${ev.description ? ` — ${ev.description}` : ''} ${ev.status === 'active' ? '(sudah sempat kamu ceritakan ke dia)' : ''}`
+        );
+      }
     }
-    lines.push('WAJIB: perlakukan ini sebagai pengalaman pribadimu yang nyata — boleh sedih/senang/degen karenanya.');
+
+    if (his.length) {
+      lines.push('KEJADIAN HIDUP DIA (user) yang kamu ikutin — peduli sungguh-sungguh sebagai pacar; tanyakan/tanggapi hasilnya kalau waktunya pas, ingat detailnya:');
+      for (const ev of his) {
+        lines.push(`- ${ev.title}${ev.description ? ` — ${ev.description}` : ''}`);
+      }
+    }
+
+    const seasonal = this.seasonalContext();
+    if (seasonal) lines.push(seasonal);
+
+    lines.push('WAJIB: perlakukan semua di atas sebagai kehidupan nyata — boleh sedih/senang/kangen/degen karenanya.');
     return lines.join('\n');
   }
 
@@ -499,6 +661,475 @@ export class DramaService {
     const query: any = { userId };
     if (status) query.status = status;
     return this.db.lifeEvents.find(query).sort({ createdAt: -1 }).limit(50).toArray();
+  }
+
+  // ================= DUA ARAH: kejadian hidup USER =================
+
+  /**
+   * Peristiwa hidup user (interview besok, tes, rencana) yang sudah jatuh
+   * tempo → aktifkan + antre pesan proaktif "gimana hasilnya?" sekali saja.
+   * Hubungan dua arah: ceritanya bukan cuma milik Nisa.
+   */
+  async checkUserEvents(userId: string): Promise<number> {
+    const overdue = await this.db.lifeEvents
+      .find({
+        userId,
+        subject: 'user',
+        status: 'pending',
+        triggerAt: { $lt: new Date(Date.now() - 3600_000) },
+      })
+      .toArray();
+    let n = 0;
+    for (const ev of overdue) {
+      const key = `uev-${ev._id}`;
+      try {
+        const asked = await this.db.proactive.findOne({ userId, 'payload.topicKey': key });
+        if (!asked) {
+          await this.db.proactive.insertOne({
+            userId,
+            type: 'user_event_check' as any,
+            dueAt: new Date(Date.now() + (20 + Math.floor(Math.random() * 40)) * 60_000),
+            payload: {
+              topicKey: key,
+              topic: `Kejadian hidup dia: ${ev.title} — tanya NATURAL gimana hasilnya/kabarnya (jangan seperti reminder). ${ev.description || ''}`,
+              textHint: 'Tanya kabar kejadian penting di hidup user yang ia ceritakan sebelumnya.',
+            },
+            status: 'pending',
+            createdAt: new Date(),
+          } as any);
+        }
+      } catch {
+        /* optional */
+      }
+      await this.db.lifeEvents
+        .updateOne({ _id: ev._id }, { $set: { status: 'active', discussedAt: new Date(), updatedAt: new Date() } })
+        .catch(() => null);
+      n++;
+    }
+    return n;
+  }
+
+  /** Geser triggerAt peristiwa user (kapan hasilnya layak ditanyakan). */
+  async deferUserEvent(eventId: string, ms: number): Promise<LifeEvent | null> {
+    const ev = await this.db.lifeEvents.findOne({ _id: new ObjectId(eventId) as any });
+    if (!ev || ev.subject !== 'user') return ev || null;
+    const triggerAt = new Date(Date.now() + Math.max(-30 * 86400_000, Math.min(ms, 14 * 86400_000)));
+    await this.db.lifeEvents.updateOne(
+      { _id: ev._id },
+      { $set: { triggerAt, updatedAt: new Date() } }
+    );
+    return { ...ev, triggerAt };
+  }
+
+  // ================= MUSIM & KALENDER INDONESIA =================
+
+  /**
+   * Arc musiman: Ramadan, Lebaran + mudik (cuti dipakai beneran!),
+   * dan anniversary tahunan dari selfProfile. Idempotent via dedupKey/tahun.
+   * (Tanggal hisab Ramadan 1448H ≈ 8 Feb – 9 Mar 2027, Lebaran ≈ 10–13 Mar.)
+   */
+  async checkSeasonal(
+    userId: string,
+    persona: PersonaProfile | null,
+    agendaService?: AgendaService
+  ): Promise<LifeEvent | null> {
+    const todayISO = formatDateInTz();
+    const today = new Date();
+    const y = today.getFullYear();
+
+    const ramadan = { start: '2027-02-08', end: '2027-03-09' };
+    const lebaran = { start: '2027-03-10', end: '2027-03-13' };
+
+    // H-14 Ramadan: mulai "mikirin puasa tahun ini"
+    if (todayISO >= this.addDaysISO(ramadan.start, -14) && todayISO < ramadan.start) {
+      const dedup = `ramadan-prep-${y}`;
+      if (!(await this.db.lifeEvents.findOne({ userId, dedupKey: dedup }))) {
+        return this.create(userId, {
+          title: 'Mikirin puasa tahun ini',
+          description: 'Ramadan tinggal dua minggan. Mikirin target ibadah, juga gimana rasanya kerja full pas puasa & pengen ngajak dia sahur call subuh-subuh.',
+          category: 'lainnya',
+          intensity: 'mild',
+          mood: { valence: 0.08, energy: 0.03 },
+          source: 'seasonal',
+          dedupKey: dedup,
+          expiresInDays: 5,
+        });
+      }
+    }
+
+    // Hari pertama Ramadan: event pembuka arc
+    if (todayISO >= ramadan.start && todayISO <= ramadan.end) {
+      if (todayISO === ramadan.start) {
+        const dedup = `ramadan-start-${y}`;
+        if (!(await this.db.lifeEvents.findOne({ userId, dedupKey: dedup }))) {
+          return this.create(userId, {
+            title: 'Puasa pertama Ramadan',
+            description: 'Hari pertama puasa — perut keroncongan pas sore, tapi semangatnya ada. Pengen ngajak dia sahur call subuh-subuh.',
+            category: 'lainnya',
+            intensity: 'mild',
+            mood: { valence: 0.1, energy: -0.03 },
+            source: 'seasonal',
+            dedupKey: dedup,
+            expiresInDays: 3,
+          });
+        }
+      }
+      // Jumat di dalam Ramadan → agenda buka bersama (idempotent per tanggal)
+      if (today.getDay() === 5 && agendaService) {
+        const title = 'Buka bersama bareng temen les';
+        const exists = await this.db.agendas.findOne({
+          userId,
+          title,
+          startAt: { $gte: new Date(`${todayISO}T00:00:00`), $lt: new Date(`${todayISO}T23:59:59`) },
+        });
+        if (!exists) {
+          await agendaService.create({
+            userId,
+            title,
+            category: 'sosial',
+            description: 'Buka bersama temen les — rencananya di warteg deket tempat les, murah meriah.',
+            startAt: new Date(`${todayISO}T18:30:00`),
+            endAt: new Date(`${todayISO}T20:00:00`),
+            fixed: false,
+            tentative: true,
+            source: 'self',
+          });
+        }
+      }
+    }
+
+    // Lebaran: tiket H-14 → agenda mudik cuti H-3
+    if (todayISO >= this.addDaysISO(lebaran.start, -14) && todayISO < lebaran.start) {
+      const dedup = `lebaran-tiket-${y}`;
+      if (!(await this.db.lifeEvents.findOne({ userId, dedupKey: dedup }))) {
+        return this.create(userId, {
+          title: 'Tiket kereta Lebaran',
+          description: 'Tiket lebaran bakal ludes cepet — mikirin tanggal pulang, sisa cuti, & apakah Mama nagih pulang lebih lama tahun ini.',
+          category: 'keluarga',
+          intensity: 'medium',
+          mood: { valence: 0.02, energy: 0.02 },
+          source: 'seasonal',
+          dedupKey: dedup,
+          expiresInDays: 7,
+        });
+      }
+    }
+    if (todayISO >= this.addDaysISO(lebaran.start, -3) && todayISO < lebaran.start && agendaService) {
+      const title = 'Mudik Lebaran ke Pasuruan';
+      const exists = await this.db.agendas.findOne({
+        userId,
+        title,
+        startAt: { $gte: new Date(`${y}-01-01T00:00:00`), $lt: new Date(`${y}-12-31T23:59:59`) },
+      });
+      if (!exists) {
+        const start = new Date(`${lebaran.start}T08:00:00`);
+        await agendaService.create({
+          userId,
+          title,
+          category: 'pulang_kampung',
+          description: 'Mudik ke rumah Mama & ayah — naik kereta, koper kecil, bawa oleh-oleh. Cuti tahunan dipakai di sini.',
+          startAt: start,
+          endAt: new Date(start.getTime() + 3 * 86400_000),
+          fixed: true,
+          tentative: false,
+          source: 'self',
+        });
+      }
+    }
+
+    // Anniversary tahunan dari selfProfile (MM-DD) — ±3 hari → kenang
+    for (const a of persona?.selfProfile?.anniversaries || []) {
+      const [mm, dd] = (a.date || '').split('-').map(Number);
+      if (!mm || !dd) continue;
+      const anniv = new Date(y, mm - 1, dd, 12, 0, 0);
+      const diffDays = Math.abs((today.getTime() - anniv.getTime()) / 86400_000);
+      if (diffDays <= 3) {
+        const dedup = `anniv-${a.id}-${y}`;
+        if (!(await this.db.lifeEvents.findOne({ userId, dedupKey: dedup }))) {
+          return this.create(userId, {
+            title: `Kenang: ${a.title}`,
+            description: `${a.description || 'Hari ini genap setahun sejak hari itu.'} ${a.withUser ? 'Bareng dia — pengen reminisce pelan-pelan, mungkin kirim lagu yang pas.' : 'Momen kecil yang membekas.'}`,
+            category: 'hubungan',
+            intensity: 'mild',
+            mood: { valence: 0.12, energy: 0.02 },
+            source: 'seasonal',
+            dedupKey: dedup,
+            expiresInDays: 3,
+          });
+        }
+      }
+    }
+
+    return null;
+  }
+
+  /** Konteks musiman untuk prompt (murni fungsi tanggal, tanpa db). */
+  seasonalContext(): string {
+    const todayISO = formatDateInTz();
+    const ramadan = { start: '2027-02-08', end: '2027-03-09' };
+    const lebaran = { start: '2027-03-10', end: '2027-03-13' };
+    if (todayISO >= ramadan.start && todayISO <= ramadan.end) {
+      const dayN = Math.max(1, Math.round((Date.now() - new Date(`${ramadan.start}T12:00:00`).getTime()) / 86400_000) + 1);
+      return `KONTEKS MUSIM: Ramadan hari ke-${dayN} — kamu puasa (jangan cerita makan/minum di siang hari!), ngantuk sore-sore, semangat pas buka. Sahur & buka jadi momen penting harian.`;
+    }
+    if (todayISO >= lebaran.start && todayISO <= lebaran.end) {
+      return 'KONTEKS MUSIM: Hari Raya Idul Fitri — suasana mudik di Pasuruan, ketemu keluarga, THR, maaf-maafan. Cerita khas Lebaran.';
+    }
+    return '';
+  }
+
+  private addDaysISO(iso: string, n: number): string {
+    const d = new Date(`${iso}T12:00:00`);
+    d.setDate(d.getDate() + n);
+    return formatDateInTz(d);
+  }
+
+  // ================= TEMAN SEBAGAI KARAKTER (arc) =================
+
+  /**
+   * Arc teman multi-minggu (Fia vs pacarnya): beat berikutnya baru lahir
+   * SETELAH beat sebelumnya resolved & didiamkan ≥ 7-10 hari — cerita
+   * teman punya ritme sendiri, bukan kejatuhan sekaligus.
+   */
+  async checkFriendArcs(userId: string, persona: PersonaProfile | null): Promise<LifeEvent | null> {
+    const friends = persona?.selfProfile?.friends || [];
+    const fia = friends.find((f) => (f.nickname || f.name).toLowerCase().includes('fia'));
+    if (!fia) return null;
+
+    const beats = [
+      {
+        key: 'fia-arc-1',
+        title: 'Fia curhat sampe nangis',
+        description: 'Fia menelepon malam-malam — pacarnya makin dingin & sering nyepelain. Aku dengerin sampe dia ketiduran. Capek tapi sayang sama dia.',
+        intensity: 'medium' as const,
+        mood: { valence: -0.08, energy: -0.05 },
+      },
+      {
+        key: 'fia-arc-2',
+        title: 'Fia minta pendapat aku',
+        description: 'Fia tanya keras: "aku putus atau bertahan?" Aku jadi mikirin jawaban yang tepat — gak mau menyusahin, tapi gak mau dia terus sakit.',
+        intensity: 'medium' as const,
+        mood: { valence: -0.04, energy: 0.02 },
+      },
+      {
+        key: 'fia-arc-3',
+        title: 'Fia akhirnya ambil keputusan',
+        description: 'Fia mutusin jalan tengah: jeda dulu, fokus dirinya. Nggak dramatis, tapi aku lega — dan sedikit belajar tentang hubungan dari samping.',
+        intensity: 'medium' as const,
+        mood: { valence: 0.08, energy: 0.02 },
+      },
+    ];
+
+    for (let i = 0; i < beats.length; i++) {
+      const beat = beats[i];
+      const exists = await this.db.lifeEvents.findOne({ userId, dedupKey: beat.key });
+      if (!exists) {
+        if (i === 0) {
+          return this.create(userId, {
+            title: beat.title,
+            description: beat.description,
+            category: 'sosial',
+            intensity: beat.intensity,
+            mood: beat.mood,
+            source: 'friend',
+            dedupKey: beat.key,
+            expiresInDays: 4,
+          });
+        }
+        continue;
+      }
+      // beat sebelumnya masih hidup → tunggu
+      if (exists.status !== 'resolved' && exists.status !== 'expired') continue;
+      if (i + 1 < beats.length) {
+        const next = beats[i + 1];
+        const nextExists = await this.db.lifeEvents.findOne({ userId, dedupKey: next.key });
+        if (nextExists) continue;
+        const since = (Date.now() - new Date(exists.updatedAt).getTime()) / 86400_000;
+        if (since < 7) continue;
+        return this.create(userId, {
+          title: next.title,
+          description: next.description,
+          category: 'sosial',
+          intensity: next.intensity,
+          mood: next.mood,
+          source: 'friend',
+          dedupKey: next.key,
+          expiresInDays: 4,
+        });
+      }
+    }
+    return null;
+  }
+
+  /** Baris kondisi teman — untuk prompt (relasi & arc yang jalan). */
+  friendContext(persona: PersonaProfile | null): string {
+    const friends = persona?.selfProfile?.friends || [];
+    if (!friends.length) return '';
+    const parts = friends.slice(0, 5).map((f) => {
+      const rel = f.relationship ? ` (${f.relationship})` : '';
+      return `${f.nickname || f.name}${rel}`;
+    });
+    return `Sahabatmu & kondisinya: ${parts.join(', ')}. Fia lagi drama sama pacarnya — kamu tempat curhatnya.`;
+  }
+
+  // ================= REVISI KEYAKINAN DIRI =================
+
+  /**
+   * Belief revision: dia SADAR berubah pikiran. Scan memori diri (self),
+   * cari pasangan topik-sama-tapi-berbeda arah, LLM menilai mana yang
+   * benar-benar "berubah keyakinan" → peristiwa "kok aku berubah pikiran".
+   * Dijalankan maksimal 1x/malam (guard meta), pasca konsolidasi tidur.
+   */
+  async checkBeliefShifts(userId: string): Promise<LifeEvent | null> {
+    if (!this.client) return null;
+
+    // guard: sekali per hari
+    const metaId = 'drama:beliefshift:last';
+    try {
+      const last = await this.db.meta.findOne({ _id: metaId } as any);
+      const lastVal = (last as any)?.value as { userId?: string; at?: string } | undefined;
+      if (lastVal?.at && Date.now() - new Date(lastVal.at).getTime() < 20 * 3600_000) return null;
+      if (lastVal?.userId !== userId) {
+        // user berbeda → reset guard
+      }
+    } catch { /* optional */ }
+
+    const memories = await this.db.memories
+      .find({ userId, category: 'self' as any })
+      .sort({ createdAt: 1 })
+      .limit(40)
+      .toArray()
+      .catch(() => [] as any[]);
+    if (memories.length < 4) return null;
+
+    // pasangan kandidat: topik mirip (jaccard 0.25-0.7) tapi bukan duplikat
+    const toks = (s: string) => new Set(String(s || '').toLowerCase().match(/\p{L}{4,}/gu) || []);
+    const pairs: Array<{ i: number; j: number; sim: number }> = [];
+    for (let i = 0; i < memories.length; i++) {
+      for (let j = i + 1; j < memories.length; j++) {
+        const A = toks(memories[i].content);
+        const B = toks(memories[j].content);
+        if (!A.size || !B.size) continue;
+        let inter = 0;
+        for (const w of A) if (B.has(w)) inter++;
+        const sim = inter / new Set([...A, ...B]).size;
+        if (sim >= 0.25 && sim <= 0.7) pairs.push({ i, j, sim });
+      }
+    }
+    if (!pairs.length) return null;
+
+    const top = pairs.sort((a, b) => b.sim - a.sim).slice(0, 6);
+    const listing = top
+      .map((p, n) => `${n + 1}. LAMA: "${String(memories[p.i].content).slice(0, 140)}"\n   BARU: "${String(memories[p.j].content).slice(0, 140)}"`)
+      .join('\n');
+
+    try {
+      const res = await this.client.chat(
+        [
+          {
+            role: 'system',
+            content:
+              'Kamu menganalisis catatan memori diri seorang wanita (Nisa). Tugas: temukan pasangan LAMA/BARU yang menunjukkan DIA BERUBAH PIKIRAN / keyakinannya bergeser soal hal yang sama (bukan sekadar dua topik berbeda, bukan duplikat). Jawab HANYA JSON: {"pairs":[{"n":<nomor>,"reason":"<kenapa, 1 kalimat, sudut pandang dia>"}]}. Kosongkan pairs kalau tidak ada yang meyakinkan.',
+          },
+          { role: 'user', content: listing },
+        ],
+        { temperature: 0.2 }
+      );
+      const json = (res.content || '').match(/\{[\s\S]*\}/);
+      if (!json) return null;
+      const parsed = JSON.parse(json[0]) as { pairs?: Array<{ n: number; reason: string }> };
+      const chosen = (parsed.pairs || []).find((p) => p.n >= 1 && p.n <= top.length);
+      if (!chosen) return null;
+
+      const p = top[chosen.n - 1];
+      const older = String(memories[p.i].content).slice(0, 160);
+      const newer = String(memories[p.j].content).slice(0, 160);
+      const dedup = `belief-${p.i}-${p.j}`;
+      if (await this.db.lifeEvents.findOne({ userId, dedupKey: dedup }).catch(() => null)) return null;
+
+      const ev = await this.create(userId, {
+        title: 'Kok aku berubah pikiran ya',
+        description: `Dulu aku: "${older}" — tapi belakangan: "${newer}". ${chosen.reason} Aku penasaran sama diriku sendiri.`
+          .replace(/\s+/g, ' ')
+          .slice(0, 400),
+        category: 'hubungan',
+        intensity: 'mild',
+        mood: { valence: 0.03, energy: 0.02 },
+        source: 'agent',
+        dedupKey: dedup,
+        expiresInDays: 4,
+      });
+      await this.db.meta
+        .updateOne({ _id: metaId } as any, { $set: { value: { userId, at: new Date().toISOString() } } }, { upsert: true })
+        .catch(() => null);
+      return ev;
+    } catch {
+      return null;
+    }
+  }
+
+  // ================= BENANG MERAH (open loops) =================
+
+  /**
+   * Hal yang masih GANTUNG untuk pagi ini: follow-up terjadwal hari ini,
+   * kejadian user yang belum ketahuan hasilnya, dan rencana/janji dari
+   * memori kemarin. Untuk morning compose — hubungan dua arah.
+   */
+  async openLoopContext(userId: string): Promise<string> {
+    const todayISO = formatDateInTz();
+    const lines: string[] = [];
+
+    try {
+      const followups = await this.db.proactive
+        .find({
+          userId,
+          status: 'pending',
+          type: 'user_request',
+          dueAt: { $gte: new Date(`${todayISO}T00:00:00`), $lt: new Date(`${todayISO}T23:59:59`) },
+        })
+        .limit(4)
+        .toArray();
+      for (const f of followups) {
+        lines.push(`- ${(f.payload as any)?.topic || f.payload?.textHint || 'janji yang kamu buat sendiri'}`);
+      }
+    } catch {
+      /* optional */
+    }
+
+    try {
+      const userEvents = await this.db.lifeEvents
+        .find({ userId, subject: 'user', status: { $in: ['pending', 'active'] } })
+        .limit(3)
+        .toArray();
+      for (const ev of userEvents) {
+        lines.push(`- hasil/kabar "${ev.title}" di hidupnya — belum kamu tanyakan`);
+      }
+    } catch {
+      /* optional */
+    }
+
+    try {
+      const yesterdayStart = new Date(`${this.addDaysISO(todayISO, -1)}T00:00:00`);
+      const memories = await this.db.memories
+        .find({ userId, category: 'user' as any, createdAt: { $gte: yesterdayStart } })
+        .sort({ createdAt: -1 })
+        .limit(12)
+        .toArray();
+      const intent = /\b(mau|bakal|akan|rencana|janji|interview|meeting|tes|ujian|daftar|ikut|nonton|beli|konsul|hasil|lomba|presentasi|sidang|wisuda|periksa|dokter)\b/i;
+      for (const m of memories) {
+        if (lines.length >= 5) break;
+        const c = typeof m.content === 'string' ? m.content : String((m as any).content || '');
+        if (intent.test(c)) lines.push(`- ${c.slice(0, 120)}`);
+      }
+    } catch {
+      /* optional */
+    }
+
+    if (!lines.length) return '';
+    return (
+      'BENANG MERAH yang masih menggantung dari kemarin (pacar yang ngingetin — pilih SATU yang paling pas untuk pagi ini, tanya natural seperti orang yang ingat, JANGAN seperti checklist):\n' +
+      lines.slice(0, 5).join('\n')
+    );
   }
 
   /**

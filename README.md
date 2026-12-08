@@ -41,7 +41,8 @@ npm run dev
 | Key | Purpose |
 |---|---|
 | `MONGODB_URI` | Mongo connection |
-| `API_BASE_URL` / `API_KEY` / `API_MODEL` | Chat model gateway |
+| `API_BASE_URL` / `API_KEY` / `API_MODEL` | Chat model gateway — **utama: claude-haiku-5-5** (instruction-following + tool calling kuat) |
+| `VISION_MODEL` | Model vision foto WA — **mimo-v2.6-flash** |
 | `EMBEDDING_MODEL` | Embedding model (optional; memory falls back without vectors) |
 | `AUTHORIZED_PHONE` | Single allowed WhatsApp number (digits, e.g. 628...) |
 | `TIMEZONE` | Daily schedule timezone (default Asia/Jakarta) |

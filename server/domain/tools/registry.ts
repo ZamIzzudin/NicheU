@@ -49,10 +49,14 @@ type ExecContext = {
       intensity?: any;
       source?: any;
       expiresInDays?: number;
+      subject?: 'nisa' | 'user';
+      metadata?: Record<string, unknown>;
     }) => Promise<any>;
     list: (userId: string, status?: string) => Promise<any[]>;
     resolve: (eventId: string, outcome: string, kind?: any) => Promise<any>;
     arcSummary: (userId: string, persona?: any) => Promise<any>;
+    /** Geser triggerAt peristiwa user (kapan Nisa menanyakan hasilnya). */
+    deferUserEvent?: (eventId: string, ms: number) => Promise<any>;
   };
   memoryService?: {
     search: (userId: string, query: string, limit?: number) => Promise<unknown>;
@@ -577,6 +581,49 @@ export class ToolRegistry {
         }
       },
 
+      add_user_event: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.dramaService) {
+          return { success: false, error: 'No drama context' };
+        }
+        const title = String(args.title || '').trim();
+        if (!title) return { success: false, error: 'title required (kejadian hidup DIA)' };
+        // kapan kejadian itu terjadi / hasilnya keluar → kapan Nisa menanyakan
+        const when = String(args.when || '').trim().toLowerCase();
+        let followupHours = 24;
+        const jam = when.match(/(\d+(?:[.,]\d+)?)\s*(jam|j)\b/);
+        const hari = when.match(/(\d+)\s*(hari|hr)\b/);
+        if (jam) followupHours = parseFloat(jam[1].replace(',', '.'));
+        else if (hari) followupHours = parseInt(hari[1], 10) * 24;
+        else if (/besok/.test(when)) followupHours = 24;
+        else if (/lusa/.test(when)) followupHours = 48;
+        else if (/minggu depan/.test(when)) followupHours = 7 * 24;
+        followupHours = Math.max(1, Math.min(followupHours, 14 * 24));
+        try {
+          const ev = await ctx.dramaService.create(userId, {
+            title: title.slice(0, 120),
+            description: args.description ? String(args.description).slice(0, 400) : undefined,
+            category: String(args.category || 'lainnya'),
+            intensity: String(args.intensity || 'mild'),
+            source: 'agent',
+            subject: 'user',
+            expiresInDays: 14,
+            metadata: { followupHours },
+          });
+          // geser triggerAt ke waktu kejadian (kapan harus ditanyakan)
+          if (ctx.dramaService.deferUserEvent) {
+            await ctx.dramaService.deferUserEvent(String(ev._id), followupHours * 3600_000).catch(() => null);
+          }
+          return {
+            success: true,
+            message: `Tercatat di hatimu — ~${Math.round(followupHours)} jam lagi kamu akan penasaran & menanyakan kabarnya.`,
+            event: { title: ev.title, when: args.when || 'sekitar besok' },
+          };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
       resolve_life_event: async (args, ctx) => {
         const userId = ctx?.userId;
         if (!userId || !ctx?.dramaService) {
@@ -1077,6 +1124,29 @@ export class ToolRegistry {
         source: 'builtin',
       },
       {
+        id: 'builtin_add_user_event',
+        name: 'add_user_event',
+        description:
+          'Simpan KEJADIAN HIDUP USER (pacarmu) yang penting baginya — interview, tes, presentasi, janji dokter, rencana nonton, dsb. — supaya kamu INGAT & menanyakan hasilnya nanti (hubungan dua arah: hidupnya juga penting buatmu). Panggil saat dia menceritakan rencana/kejadian pentingnya. when = kapan hasilnya/kejadiannya kira-kira keluar (mis. "besok", "2 jam lagi", "minggu depan") — sekitar waktu itu kamu akan menanyakan kabarnya dengan natural.',
+        category: 'life',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          { name: 'title', type: 'string', description: 'Judul singkat, mis. "interview kerja di Tokopedia"', required: true },
+          { name: 'description', type: 'string', description: 'Detail yang dia bilang (kutip hal pentingnya)', required: false },
+          {
+            name: 'category',
+            type: 'string',
+            description: 'kerja | les | sosial | keluarga | kesehatan | hubungan | milestone | lainnya',
+            required: false,
+          },
+          { name: 'intensity', type: 'string', description: 'mild | medium | major — seberapa penting baginya', required: false },
+          { name: 'when', type: 'string', description: 'Kapan hasil/kejadiannya: "2 jam lagi", "besok", "minggu depan"', required: false },
+        ],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
         id: 'builtin_resolve_life_event',
         name: 'resolve_life_event',
         description:
@@ -1120,7 +1190,7 @@ export class ToolRegistry {
           {
             name: 'when',
             type: 'string',
-            description: 'Kapan (natural, opsional): "jam 18:00", "1 jam lagi", "nanti malam". Kosong = ~2 jam lagi.',
+            description: 'Kapan (natural, opsional): "jam 18:00", "1 jam lagi", "nanti malam", "besok", "lusa", "3 hari lagi", "jumat", "minggu depan", "tanggal 5 januari". Kosong = ~2 jam lagi.',
             required: false,
           },
           {

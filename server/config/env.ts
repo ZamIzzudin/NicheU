@@ -83,6 +83,10 @@ export const env = {
   memoryDedupTokenOverlap: num('MEMORY_DEDUP_TOKEN_OVERLAP', 0.72),
   proactiveMinIntervalSec: num('PROACTIVE_MIN_INTERVAL_SEC', 300),
   proactiveMaxPerDay: num('PROACTIVE_MAX_PER_DAY', 12),
+  /** Kuota friksi generator per minggu (ritme "gelombang", bukan sinetron). */
+  dramaWeeklyBudget: num('DRAMA_WEEKLY_BUDGET', 6),
+  /** Hari jeda per kategori friksi sebelum boleh muncul lagi. */
+  dramaCategoryCooldownDays: num('DRAMA_CATEGORY_COOLDOWN_DAYS', 10),
   proactiveMaxOverdueMin: num('PROACTIVE_MAX_OVERDUE_MIN', 8),
   quietHoursStart: process.env.QUIET_HOURS_START || '23:30',
   quietHoursEnd: process.env.QUIET_HOURS_END || '06:30',

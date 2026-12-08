@@ -23,6 +23,7 @@ export type ProactiveType =
   | 'commute_home'
   | 'idle_nudge'
   | 'user_request'
+  | 'user_event_check'
   | 'custom';
 
 export type ProactiveStatus = 'pending' | 'sending' | 'sent' | 'cancelled' | 'failed';
@@ -237,6 +238,8 @@ export interface SelfProfile {
   friends?: LifeFriend[];
   /** Milestone hidup besar (deadline kontrak, target, anniversary). */
   milestones?: LifeMilestone[];
+  /** Tanggal yang dikenang tiap tahun (konser bareng user, jadian, dsb.). */
+  anniversaries?: LifeAnniversary[];
 }
 
 /** Teman/keluarga di kehidupan persona. */
@@ -248,6 +251,19 @@ export interface LifeFriend {
   birthday?: string;
   /** Relasi singkat. */
   note?: string;
+  /** Kondisi hubungan dengan Nisa saat ini — warnai cara dia menyebut teman. */
+  relationship?: 'baik' | 'dekat' | 'renggang' | 'cekcok' | 'dekat-kembali';
+}
+
+/** Tanggal bersejarah dalam setahun (MM-DD) yang Nisa kenang tiap tahun. */
+export interface LifeAnniversary {
+  id: string;
+  /** MM-DD (tanpa tahun). */
+  date: string;
+  title: string;
+  description?: string;
+  /** Bareng siapa — mempengaruhi cara mengenangnya. */
+  withUser?: boolean;
 }
 
 /** Peristiwa besar di garis waktu hidup persona. */
@@ -302,7 +318,10 @@ export interface LifeEvent {
     moodEffect?: { valence?: number; energy?: number };
     resolvedAt: Date;
   };
-  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'manual';
+  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'seasonal' | 'manual';
+  /** Peristiwa tentang SIAPA: hidup Nisa sendiri (default) atau kehidupan
+   *  USER yang dia ikuti (interview, tes, rencana) — dua arah cerita. */
+  subject?: 'nisa' | 'user';
   /** Kunci idempotensi (mis. les-test-8, bila-birthday-2027). */
   dedupKey?: string;
   relatedAgendaId?: string;

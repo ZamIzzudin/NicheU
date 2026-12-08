@@ -26,8 +26,9 @@ export class ProactiveService {
     private memoryService?: MemoryService,
     private userStateService?: UserStateService,
     private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> },
-    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void> },
-    private availabilityService?: { checkNow: (userId: string) => Promise<{ status: string; reason: string; freeAt?: Date; activity?: { title: string; endsAt: Date } }> }
+    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void>; openLoopContext?: (userId: string) => Promise<string>; friendContext?: (persona: PersonaProfile | null) => string },
+    private availabilityService?: { checkNow: (userId: string) => Promise<{ status: string; reason: string; freeAt?: Date; activity?: { title: string; endsAt: Date } }> },
+    private weatherService?: { context: () => Promise<string> }
   ) {}
 
   async init(): Promise<void> {
@@ -184,6 +185,72 @@ export class ProactiveService {
       d.setDate(d.getDate() + 1);
       d.setHours(9, 0, 0, 0);
       return d;
+    }
+
+    // ===== LINTAS HARI: ISO date lebih dulu (supaya "2027-06-01" tidak
+    // salah dibaca "jam 27:06"), lalu lusa, "n hari lagi", dsb. =====
+    const isoDate = text.match(/(\d{4})-(\d{2})-(\d{2})/);
+    if (isoDate) {
+      const d = new Date(Number(isoDate[1]), Number(isoDate[2]) - 1, Number(isoDate[3]), 9, 0, 0, 0);
+      if (d.getTime() > now.getTime() && d.getTime() < now.getTime() + 60 * 86400_000) return d;
+    }
+    if (/lusa/.test(text)) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + 2);
+      d.setHours(9, 0, 0, 0);
+      return d;
+    }
+    const daysLater = text.match(/(\d+)\s*hari\s*(lagi|depan|ke\s*depan)?/);
+    if (daysLater) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + Math.min(parseInt(daysLater[1], 10), 30));
+      d.setHours(9, 0, 0, 0);
+      return d;
+    }
+    if (/minggu\s*(depan|dpn|dpan)/.test(text)) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + 7);
+      d.setHours(9, 0, 0, 0);
+      return d;
+    }
+    if (/bulan\s*depan/.test(text)) {
+      const d = new Date(now);
+      d.setMonth(d.getMonth() + 1);
+      d.setHours(9, 0, 0, 0);
+      return d;
+    }
+    // hari bernama: "jumat", "sabtu depan" — kemunculan berikutnya
+    const DAY_WORDS: Array<[string, number]> = [
+      ['minggu|ahad', 0], ['senin', 1], ['selasa', 2], ['rabu', 3], ['kamis', 4], ['jumat|jum\'at|jum', 5], ['sabtu', 6],
+    ];
+    for (const [pat, target] of DAY_WORDS) {
+      const re = new RegExp(`\\b(${pat})(\\s*depan)?\\b`, 'i');
+      if (re.test(text)) {
+        const d = new Date(now);
+        let diff = (target - d.getDay() + 7) % 7;
+        if (diff === 0) diff = 7; // "sabtu" saat sabtu = minggu depan
+        d.setDate(d.getDate() + diff);
+        d.setHours(9, 0, 0, 0);
+        return d;
+      }
+    }
+    // tanggal eksplisit dengan nama bulan: "tanggal 5 januari"
+    const MONTHS: Array<[string, number]> = [
+      ['januari|jan', 0], ['februari|feb', 1], ['maret|mar', 2], ['april|apr', 3], ['mei', 4], ['juni|jun', 5],
+      ['juli|jul', 6], ['agustus|agu|agt', 7], ['september|sep', 8], ['oktober|okt', 9], ['november|nov', 10], ['desember|des', 11],
+    ];
+    for (const [pat, mo] of MONTHS) {
+      const re = new RegExp(`(?:tanggal\\s*|tgl\\s*)?(\\d{1,2})\\s*(${pat})\\b`, 'i');
+      const mm = text.match(re);
+      if (mm) {
+        const day = parseInt(mm[1], 10);
+        if (day >= 1 && day <= 31) {
+          let yr = now.getFullYear();
+          let d = new Date(yr, mo, day, 9, 0, 0, 0);
+          if (d <= now) d = new Date(yr + 1, mo, day, 9, 0, 0, 0);
+          if (d.getTime() < now.getTime() + 60 * 86400_000) return d;
+        }
+      }
     }
 
     // Absolut: "jam 18:00" / "18:00"
@@ -392,6 +459,20 @@ export class ProactiveService {
       }
     }
 
+    // ===== Benang merah untuk pagi: janji/rencana yang masih gantung =====
+    let openLoopContext = '';
+    let friendCtx = '';
+    if (msg.type === 'morning_greeting' && this.dramaService) {
+      try {
+        openLoopContext = (await this.dramaService.openLoopContext?.(userId)) || '';
+      } catch { /* optional */ }
+    }
+    if (this.dramaService?.friendContext) {
+      try {
+        friendCtx = this.dramaService.friendContext(persona) || '';
+      } catch { /* optional */ }
+    }
+
     // ===== Konteks tambahan: percakapan hari ini + memori + pesan proaktif terkirim =====
     // Tujuan: jangan menanyakan hal yang sudah dibahas/diketahui user hari ini.
     let conversationContext = '';
@@ -473,6 +554,14 @@ export class ProactiveService {
       // ignore
     }
 
+    // Cuaca nyata — bahan flavor cerita ("hujan, males jalan jauh")
+    let weatherContext = '';
+    if (this.weatherService) {
+      try {
+        weatherContext = (await this.weatherService.context()) || '';
+      } catch { /* optional */ }
+    }
+
     const system = `Kamu menulis pesan WhatsApp proaktif singkat (1-3 bubble dipisah baris kosong) sebagai ${persona?.name || 'Nisa'}.
 WAJIB gaya chat harian:
 - multipesan pendek, manja, natural
@@ -513,6 +602,9 @@ ${scheduleContext}${conversationContext ? `\n\nKonteks percakapan:\n${conversati
 ${memoryContext ? `\nMemori penting:\n${memoryContext}\n` : ''}
 ${topicContext ? `\n${topicContext}\n` : ''}
 ${dramaContext ? `\n${dramaContext}\n` : ''}
+${friendCtx ? `\n${friendCtx}\n` : ''}
+${openLoopContext ? `\n${openLoopContext}\n` : ''}
+${weatherContext ? `\n${weatherContext}\n` : ''}
 ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProactiveContext}\n` : ''}
 `;
 
@@ -560,6 +652,8 @@ ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProact
         return soft
           ? 'malem ini agak pelan di sini\n\ncerita dong harimu gimana'
           : 'malem ini lagi santaii\n\ncerita dong harimu gimana';
+      case 'user_event_check':
+        return `sayang, tadi katanya ${(msg.payload as any)?.topic?.replace(/Kejadian hidup dia:\s*/, '').split('—')[0] || 'ada rencana'}\n\ngimana hasilnya?`;
       case 'idle_nudge':
         return soft
           ? 'hmm lama ga denger kabar kamu\n\nlagi sibuk apa?'

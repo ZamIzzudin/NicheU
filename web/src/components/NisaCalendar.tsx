@@ -64,6 +64,18 @@ interface ArcData {
   activeEvents: ArcEvent[];
 }
 
+interface StatsData {
+  proactiveToday: number;
+  proactiveWeek: number;
+  byType: Record<string, number>;
+  lifeWeekCreated: number;
+  lifeDiscussed: number;
+  lifeBerlalu: number;
+  lifeActive: number;
+  memories: number;
+  moodTrend: Array<{ date: string; label?: string; valence?: number; emoji?: string }>;
+}
+
 interface AvailabilityData {
   status: 'free' | 'busy_soft' | 'busy_hard' | 'asleep';
   reason: string;
@@ -122,6 +134,7 @@ export default function NisaCalendar() {
   const [upcoming, setUpcoming] = useState<CalOccurrence[]>([]);
   const [arc, setArc] = useState<ArcData | null>(null);
   const [avail, setAvail] = useState<AvailabilityData | null>(null);
+  const [stats, setStats] = useState<StatsData | null>(null);
   const [form, setForm] = useState({
     title: '',
     category: 'sosial',
@@ -160,6 +173,8 @@ export default function NisaCalendar() {
       setArc(arcRes.data || null);
       const avRes = await axios.get('/api/availability').catch(() => null);
       if (avRes) setAvail(avRes.data || null);
+      const stRes = await axios.get('/api/stats').catch(() => null);
+      if (stRes) setStats(stRes.data || null);
     } catch (e: any) {
       console.error(e);
     }
@@ -537,6 +552,53 @@ export default function NisaCalendar() {
                 ))
               )}
             </div>
+          </div>
+
+          <div className="card p-5">
+            <h3 className="mb-3 font-display text-lg font-bold text-brown">📊 Denyut Nisa (7 hari)</h3>
+            {stats ? (
+              <div className="space-y-2 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="rounded-md bg-cream px-3 py-2">
+                    <div className="text-ink-soft">Pesan proaktif</div>
+                    <div className="text-lg font-bold text-brown">{stats.proactiveWeek}</div>
+                    <div className="text-ink-soft">{stats.proactiveToday} hari ini</div>
+                  </div>
+                  <div className="rounded-md bg-cream px-3 py-2">
+                    <div className="text-ink-soft">Peristiwa hidup</div>
+                    <div className="text-lg font-bold text-brown">{stats.lifeWeekCreated}</div>
+                    <div className="text-ink-soft">
+                      {stats.lifeDiscussed} dibahas · {stats.lifeBerlalu} berlalu
+                    </div>
+                  </div>
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {Object.entries(stats.byType).slice(0, 6).map(([ty, n]) => (
+                    <span key={ty} className="pill-tag bg-cream-deep text-ink-soft">
+                      {ty.replace(/_/g, ' ')} ×{n}
+                    </span>
+                  ))}
+                </div>
+                {stats.moodTrend?.length ? (
+                  <div className="flex items-center gap-1 overflow-x-auto pb-1">
+                    {stats.moodTrend.map((m) => (
+                      <span
+                        key={m.date}
+                        title={`${m.date} — ${m.label || '?'}`}
+                        className="whitespace-nowrap rounded px-1 text-base"
+                      >
+                        {m.emoji || '😐'}
+                      </span>
+                    ))}
+                  </div>
+                ) : null}
+                <div className="text-ink-soft">
+                  🧠 {stats.memories} memori jangka panjang · 🎭 {stats.lifeActive} peristiwa hidup
+                </div>
+              </div>
+            ) : (
+              <div className="text-sm text-ink-soft">Memuat denyut…</div>
+            )}
           </div>
 
           <div className="card p-5">

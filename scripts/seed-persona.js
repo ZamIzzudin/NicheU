@@ -73,11 +73,15 @@ const persona = {
       'nabung buat liburan ke Jepang bareng temen band lama',
     ],
     friends: [
-      { name: 'Nabila', nickname: 'Bila', birthday: '03-18', note: 'temen sharing pertama di kantor Jakarta' },
-      { name: 'Tika', birthday: '07-02', note: 'sahabat kuliah Polije — suka cafe hunting' },
-      { name: 'Wilya', nickname: 'Mba Wil', birthday: '09-11', note: 'mentor mobile dev di kantor' },
-      { name: 'Fia', nickname: 'Mba Fia', birthday: '01-26', note: 'temen nonton drakor, lagi drama sama pacarnya' },
-      { name: 'Nelly', nickname: 'Mba Nelly', birthday: '05-30', note: 'kakak satu-satunya, di Pasuruan' },
+      { name: 'Nabila', nickname: 'Bila', birthday: '03-18', note: 'temen sharing pertama di kantor Jakarta', relationship: 'dekat' },
+      { name: 'Tika', birthday: '07-02', note: 'sahabat kuliah Polije — suka cafe hunting', relationship: 'baik' },
+      { name: 'Wilya', nickname: 'Mba Wil', birthday: '09-11', note: 'mentor mobile dev di kantor', relationship: 'baik' },
+      { name: 'Fia', nickname: 'Mba Fia', birthday: '01-26', note: 'temen nonton drakor, lagi drama sama pacarnya', relationship: 'cekcok' },
+      { name: 'Nelly', nickname: 'Mba Nelly', birthday: '05-30', note: 'kakak satu-satunya, di Pasuruan', relationship: 'dekat' },
+    ],
+    anniversaries: [
+      // tanggal placeholder — silakan sesuaikan dengan tanggal asli (MM-DD)
+      { id: 'konser-oor', date: '07-19', title: 'Konser ONE OK ROCK bareng kamu', description: 'Malam pertama kita nonton OOR bareng — telinga berdenging, hati penuh. Tiap tahun kepikiran lagu encore-nya.', withUser: true },
     ],
     milestones: [
       {

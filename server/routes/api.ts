@@ -797,6 +797,51 @@ export function createApiRouter(deps: {
     }
   });
 
+  router.get('/stats', async (_req, res) => {
+    try {
+      const uid = userId();
+      const now = new Date();
+      const todayStart = new Date(now);
+      todayStart.setHours(0, 0, 0, 0);
+      const weekAgo = new Date(now.getTime() - 7 * 86400_000);
+
+      const [proactiveToday, proactiveWeek, lifeWeek, moods, memories, lifeAll] = await Promise.all([
+        db.proactive.countDocuments({ userId: uid, status: 'sent', sentAt: { $gte: todayStart } }),
+        db.proactive.find({ userId: uid, status: 'sent', sentAt: { $gte: weekAgo } }).sort({ sentAt: -1 }).limit(60).toArray(),
+        db.lifeEvents.find({ userId: uid, createdAt: { $gte: weekAgo } }).toArray(),
+        db.moods.find({ userId: uid, date: { $gte: formatDateInTz(weekAgo) } }).sort({ date: 1 }).toArray(),
+        db.memories.countDocuments({ userId: uid }),
+        db.lifeEvents.find({ userId: uid }).toArray(),
+      ]);
+
+      const byType: Record<string, number> = {};
+      for (const p of proactiveWeek) byType[p.type] = (byType[p.type] || 0) + 1;
+
+      const discussed = lifeWeek.filter((e) => e.status === 'resolved').length;
+      const berlalu = lifeWeek.filter((e) => e.status === 'expired').length;
+      const masih = lifeAll.filter((e) => e.status === 'pending' || e.status === 'active').length;
+
+      res.json({
+        proactiveToday,
+        proactiveWeek: proactiveWeek.length,
+        byType,
+        lifeWeekCreated: lifeWeek.length,
+        lifeDiscussed: discussed,
+        lifeBerlalu: berlalu,
+        lifeActive: masih,
+        memories,
+        moodTrend: moods.map((m) => ({
+          date: m.date,
+          label: m.current?.label,
+          valence: m.current?.valence,
+          emoji: m.current?.emoji,
+        })),
+      });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
   router.get('/availability', async (_req, res) => {
     try {
       if (!availabilityService) return res.json({ status: 'free', reason: 'unknown', queued: null });
