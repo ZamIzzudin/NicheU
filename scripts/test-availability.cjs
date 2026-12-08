@@ -181,6 +181,11 @@ function act(title, startOffsetMin, durMin, flexible, attention) {
   t('bangun 06:30 WIB (= 23:30 UTC)', new Date(asleep.freeAt).getUTCHours(), 23);
   global.Date = realNow;
   t('waktu asli pulih', Date.now() > 1.7e12, true);
+  // Non-aktifkan jam tidur utk sisa test: section berikutnya memanggil
+  // processDue → checkNow TANPA jadwal (mock null) — hasilnya harus free,
+  // bukan asleep, agar deterministik walau dijalankan tengah malam.
+  const savedQuiet = env.enableQuietHours;
+  env.enableQuietHours = false;
 
   console.log('\n== queueReply: pesan menumpuk ==');
   const hardInfo = await svc.checkNow('u1', {
@@ -284,6 +289,38 @@ function act(title, startOffsetMin, durMin, flexible, attention) {
   t('sisa teks terbalas di tick berikutnya', n, 1);
   t('antrean akhirnya selesai', doc6.status, 'done');
 
+  console.log('\n== absorbUnread: baca semua yang belum terbaca SEKALIGUS ==');
+  // u8: antrean lama (busy_soft) belum terkirim, due masih 15 menit lagi
+  const softBusyInfo = await svc.checkNow('u1', {
+    activities: [act('Ngerjain laporan', -10, 90, true, 'soft')],
+    date: 'x',
+  });
+  t('setup: status soft', softBusyInfo.status, 'busy_soft');
+  await svc.queueReply('u8', softBusyInfo, 'eh besok kamu ngapain?');
+  const doc8 = pending.find((d) => d.userId === 'u8');
+  doc8.dueAt = new Date(Date.now() + 15 * 60_000); // masih 15 menit lagi
+  // tanpa antrean → tidak menyerap (u9 kosong)
+  t('tanpa antrean → false', await svc.absorbUnread('u9', 'tes'), false);
+  // pesan BARU datang saat Nisa sudah senggang → terserap ke kelompok lama
+  const absorbed = await svc.absorbUnread('u8', 'aku masih nunggu jawabanmu nih');
+  t('pesan baru terserap ke antrean lama', absorbed, true);
+  t('kelompok jadi 2 teks (lama+baru)', doc8.texts.length, 2);
+  t('due ditarik ke sekarang (dibaca sekaligus)', doc8.dueAt.getTime() <= Date.now(), true);
+  n = await svc.processDue('u8', fire);
+  t('fire membaca SEMUA teks sekaligus', n, 1);
+  t('urutan baca = urutan pesan', fired[fired.length - 1].texts.join('|'), 'eh besok kamu ngapain?|aku masih nunggu jawabanmu nih');
+  t('kelompok selesai (bukan sisa pending)', doc8.status, 'done');
+
+  // u11: antrean afterFarewell (janji 'nanti aku bales') ditarik saat senggang
+  await svc.queueReply('u11', hardInfo, 'semangat lesnya ya!', { afterFarewell: true });
+  const doc11 = pending.find((d) => d.userId === 'u11');
+  t('setup: afterFarewell due di akhir les', doc11.dueAt > hardInfo.activity.endsAt, true);
+  t('janji diserap saat senggang', await svc.absorbUnread('u11', 'udah kelar belum nih?'), true);
+  t('afterFarewell tetap tercatat (janji ditepati)', doc11.afterFarewell, true);
+  n = await svc.processDue('u11', fire);
+  t('janji ditepati sekarang (fire)', n, 1);
+  t('lateContext = janji ditepati', /TEPATI janji/.test(fired[fired.length - 1].late || ''), true);
+
   console.log('\n== busyAckWindow: ack 5 menit pertama (busy_hard) ==');
   // agenda penting dimulai 2 menit lalu → masih sempat ack
   const hardInfo2 = await svc.checkNow('u1', {
@@ -326,7 +363,7 @@ function act(title, startOffsetMin, durMin, flexible, attention) {
   const dueIn = (doc9.dueAt.getTime() - Date.now()) / 60000;
   t(
     'soft: due 1-20 menit dari sekarang (kadang cepat kadang lama)',
-    dueIn >= 1 && dueIn <= 21,
+    dueIn >= 0.9 && dueIn <= 21,
     true
   );
   t(

@@ -170,6 +170,52 @@ export class AvailabilityService {
   }
 
   /**
+   * PRINSIP "BACA SEKALIGUS": pesan baru datang saat Nisa SUDAH senggang,
+   * tapi masih ada pesan lama yang belum sempat dia baca (antrean
+   * menunggu). Manusia membaca semua yang belum terbaca SEKALIGUS — jadi
+   * jangan balas pesan baru duluan: gabungkan ke antrean lama dan tarik
+   * waktunya ke SEKARANG.
+   *
+   * Return true kalau teks terserap ke antrean (pemanggal cukup return —
+   * balasan menyusul lewat tick, membaca SEMUA pesan sebagai satu
+   * kelompok). Return false kalau tidak ada antrean → pemanggil balas
+   * normal.
+   *
+   * Keamanan: processDue me-re-gate saat fire — kalau sampai saatnya dia
+   * ternyata makin sibuk / tidur, antrean digeser (teks lama+baru tetap
+   * satu kelompok, tetap dibaca sekaligus saat benar-benar sempat).
+   */
+  async absorbUnread(userId: string, text: string): Promise<boolean> {
+    try {
+      const existing = await this.db.pendingReplies.findOne({
+        userId,
+        status: { $in: ['queued' as const, 'processing' as const] },
+      });
+      if (!existing) return false;
+
+      const now = new Date();
+      await this.db.pendingReplies.updateOne(
+        { _id: existing._id },
+        {
+          $push: { texts: text },
+          $set: {
+            lastMessageAt: now,
+            // senggang sekarang → semua yang belum terbaca dibaca SEKARANG
+            dueAt: now,
+            updatedAt: now,
+          },
+        }
+      );
+      console.log(
+        `📖 [availability] senggang — ${existing.texts.length + 1} pesan belum terbaca digabung, dibaca sekaligus sekarang`
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * Kuras antrean yang jatuh tempo. Kalau saat jatuh tempo dia TERNYATA
    * sibuk lagi (agenda berikutnya) atau sudah tidur → antrean digeser,
    * bukan dipaksa. `fire` memicu generasi balasan (gabungan semua pesan).

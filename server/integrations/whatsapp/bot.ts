@@ -1478,6 +1478,20 @@ export class WhatsAppBot {
         );
         return;
       }
+      // PRINSIP BACA SEKALIGUS: masih ada pesan lama yang belum sempat
+      // dibaca (antrean menunggu) + Nisa sekarang senggang → jangan balas
+      // pesan BARU duluan. Gabungkan ke antrean lama, baca SEMUA sekarang
+      // (processDue re-gate saat fire: kalau ternyata makin sibuk / tidur,
+      // digeser — kelompok tetap utuh sampai benar-benar sempat).
+      const absorbed = await this.availabilityService
+        .absorbUnread(userId, text)
+        .catch(() => false);
+      if (absorbed) {
+        console.log(
+          '📖 Nisa senggang — pesan lama+baru yang belum terbaca dibaca sekaligus.'
+        );
+        return;
+      }
       // Lenggang tapi sedang ada aktivitas → balas SEKARANG + konteks santai
       if (avail?.activity) {
         softNote =
