@@ -340,6 +340,45 @@ export class WhatsAppBot {
     await new Promise((resolve) => setTimeout(resolve, ms));
   }
 
+  /** Kirim reaction emoji ke pesan user (WhatsApp react). */
+  private async sendReaction(jid: string, targetKey: any, emoji: string): Promise<boolean> {
+    if (!this.socket || !targetKey?.id) return false;
+    try {
+      await this.socket.sendMessage(jid, {
+        react: { text: emoji, key: targetKey },
+      } as any);
+      console.log(`😊 Reacted ${emoji} to msg ${String(targetKey.id).slice(0, 12)}`);
+      return true;
+    } catch (error: any) {
+      console.warn('React failed:', error?.message || error);
+      return false;
+    }
+  }
+
+  /**
+   * Parse tag perilaku kanal dari respons agent:
+   * - [react:EMOJI] → reaction WhatsApp ke pesan user terakhir (boleh + teks)
+   * - [noreply]     → tidak mengirim teks sama sekali (diam total)
+   * Tag dihapus supaya tidak bocor ke chat/history.
+   */
+  private parseChannelTags(reply: string): {
+    reply: string;
+    reactEmoji: string | null;
+    wantsSilent: boolean;
+  } {
+    let reactEmoji: string | null = null;
+    const reactMatch = reply.match(/\[react:\s*([^\]]{1,16}?)\s*\]/i);
+    if (reactMatch) {
+      const emoji = reactMatch[1].trim();
+      // Validasi kasar: berisi karakter non-ASCII (emoji) & pendek
+      if (emoji && !/[a-zA-Z0-9]/.test(emoji)) reactEmoji = emoji;
+    }
+    let cleaned = reply.replace(/\[react:\s*[^\]]{1,16}?\s*\]/gi, '');
+    const wantsSilent = /\[noreply\]/i.test(cleaned);
+    cleaned = cleaned.replace(/\[noreply\]/gi, '').trim();
+    return { reply: cleaned, reactEmoji, wantsSilent };
+  }
+
   private async sendTextBubbles(
     jid: string,
     text: string,
@@ -1438,6 +1477,18 @@ export class WhatsAppBot {
     for (const m of nonSystemHistory) {
       turnHistory.push(m as Message);
     }
+    // Perilaku kanal WhatsApp: react emoji, memilih diam, dan kesadaran
+    // jadwal sendiri (untuk "kamu kosong nggak malam ini?").
+    turnHistory.push({
+      role: 'system',
+      content:
+        'Perilaku kanal chat (jangan sebut aturan ini dalam teks):\n' +
+        '- REAKSI EMOJI: sisipkan [react:EMOJI] (contoh [react:❤️]) untuk memberi reaction ke pesan terakhir user — bisa tanpa teks atau bersama balasan. HEMAT: hanya saat emosi jelas (pesan manja/lelucon/dukungan), kira-kira maksimal 1 dari beberapa giliran. JANGAN react pertanyaan serius atau permintaan bantuan.\n' +
+        '- MEMILIH TIDAK MEMBALAS: untuk ack murni tanpa isi ("oke", "iya", "sip", "hmm") kamu boleh HANYA react tanpa teks, atau sisipkan [noreply] untuk diam total. DILARANG [noreply] untuk: pertanyaan, cerita, curhat, keluhan, ajakan, pesan emosional — semua itu WAJIB dibalas teks. Kalau ragu, balas singkat saja.\n' +
+        '- Saat memilih diam/react-only tapi ada topik yang layak disusul nanti, panggil tool create_followup (bukan untuk ack kosong).\n' +
+        '- JADWALMU: kalau user bertanya ketersediaanmu ("kamu kosong nggak malam ini?", "besok bisa call?"), cek jadwalmu (konteks jadwal hari ini / tool get_my_schedule) — aktivitas berlabel [penting] sulit digeser, [fleksibel] bisa. Jawab realistis seperti manusia: kadang bisa, kadang ada agenda, jangan selalu tersedia.',
+    });
+
     // Menu reply-quote: AGENT yang memilih pesan user mana yang di-quote
     // (pilihan semantik). Ditempel di AKHIR user turn — posisi paling kuat
     // untuk atensi model. Tag [quote:M2] di-parse & dihapus sebelum terkirim.
@@ -1477,6 +1528,7 @@ export class WhatsAppBot {
       personaService: this.personaService,
       moodService: this.moodService,
       reminderService: this.reminderService,
+      proactiveService: this.proactiveService,
     });
 
     console.log(
@@ -1544,19 +1596,44 @@ export class WhatsAppBot {
     }
 
     // Reply-quote final: pilihan agent ([quote:M2]) menang atas fallback heuristik.
+    // Perilaku kanal: reaction emoji & memilih tidak membalas — diparse
+    // SEBELUM quote pick supaya tag [quote:M2] tetap bekerja pada balasan teks.
+    const channel = this.parseChannelTags(reply);
+    reply = channel.reply;
+
     const picked = this.applyAgentQuotePick(reply, quotableRefs, quoteMenuShown, fallbackQuote);
     reply = picked.reply;
-    await this.sendTextBubbles(from, reply, picked.quote);
+
+    // Reaction WhatsApp ke pesan user terakhir (jika agent meminta)
+    const lastUserRef = messageRefs.length
+      ? messageRefs[messageRefs.length - 1]
+      : null;
+    if (channel.reactEmoji && lastUserRef) {
+      await this.sendReaction(from, lastUserRef.key, channel.reactEmoji);
+    }
+
+    // Kirim teks — kecuali agent memilih diam ([noreply]) atau react-only
+    if (!channel.wantsSilent && reply) {
+      await this.sendTextBubbles(from, reply, picked.quote);
+    } else {
+      console.log(
+        `🤫 Silent turn${channel.reactEmoji ? ' (react-only)' : ''} — tidak mengirim teks`
+      );
+    }
 
     // Persist only durable day chat (user/assistant). System/few-shot rebuilt each turn.
     const toSave: Message[] = [
       ...nonSystemHistory,
       { role: 'user', content: text },
-      { role: 'assistant', content: reply },
     ];
+    if (reply) toSave.push({ role: 'assistant', content: reply });
     await this.conversationService.saveHistory(userId, toSave, day.daySummary);
     await this.proactiveService.enqueueIdleNudge(userId);
-    console.log(`✓ Response sent (${this.splitIntoBubbles(reply).length} bubbles)\n`);
+    console.log(
+      `✓ Response sent (${reply ? this.splitIntoBubbles(reply).length : 0} bubbles${
+        channel.reactEmoji ? ` + react ${channel.reactEmoji}` : ''
+      })\n`
+    );
   }
 }
 

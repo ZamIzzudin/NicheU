@@ -6,6 +6,14 @@ import { formatDateInTz, formatTimeInTz, randomId } from '../../utils/time';
 
 type ExecContext = {
   userId?: string;
+  proactiveService?: {
+    createFollowup: (input: {
+      userId: string;
+      topic: string;
+      topicKey?: string;
+      when?: string;
+    }) => Promise<{ status: string; dueAt?: Date; reason?: string; alreadyCovered?: boolean }>;
+  };
   memoryService?: {
     search: (userId: string, query: string, limit?: number) => Promise<unknown>;
     addMemory: (input: any) => Promise<unknown>;
@@ -379,6 +387,38 @@ export class ToolRegistry {
           mood,
         };
       },
+      create_followup: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.proactiveService) {
+          return { success: false, error: 'No proactive context' };
+        }
+        const topic = String(args.topic || '').trim();
+        if (!topic) return { success: false, error: 'topic required (what Nisa will follow up about)' };
+        const when = String(args.when || '').trim() || undefined;
+        const topicKey = String(args.topic_key || '').trim() || undefined;
+        try {
+          const result = await ctx.proactiveService.createFollowup({
+            userId,
+            topic,
+            topicKey,
+            when,
+          });
+          if (result.status === 'already-covered') {
+            return {
+              success: true,
+              alreadyCovered: true,
+              message: `Sudah ada follow-up serupa yang terjadwal — tidak dobel. (${result.reason || 'jadwal sudah mencakupnya'})`,
+            };
+          }
+          return {
+            success: true,
+            dueAt: result.dueAt,
+            message: `Follow-up dijadwalkan${result.dueAt ? ` ~${result.dueAt.toLocaleString('id-ID')}` : ''} tentang: ${topic}`,
+          };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
       set_reminder: async (args, ctx) => {
         const userId = ctx?.userId;
         if (!userId || !ctx?.reminderService) {
@@ -692,6 +732,37 @@ export class ToolRegistry {
         category: 'system',
         functionCode: 'async function execute() { return {}; }',
         parameters: [],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_create_followup',
+        name: 'create_followup',
+        description:
+          'Jadwalkan FOLLOW-UP CHAT dari Nisa sendiri di waktu tertentu (kabari/menyusul user). Panggil saat user meminta Nisa mengabari sesuatu nanti: "nanti kabarin ya kalau udah berangkat/pulang/sampai", "kabarin aku kalo udah selesai", "jangan lupa kasih tau aku besok". topic = apa yang mau dikabari (dari sudut pandang Nisa). topic_key = kunci singkat topik untuk cegah dobel, gunakan "commute_leave" (berangkat), "commute_home" (pulang/sampai rumah) atau topik unik. Ketika jadwal Nisa sudah mencakupnya (mis. sudah ada kabar berangkat), tool otomatis bilang sudah tercakup — cukup janji saja ke user tanpa dobel.',
+        category: 'relationship',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          {
+            name: 'topic',
+            type: 'string',
+            description: 'Apa yang Nisa kabari/m susul, mis. "kabarin user pas udah sampai rumah"',
+            required: true,
+          },
+          {
+            name: 'when',
+            type: 'string',
+            description: 'Kapan (natural, opsional): "jam 18:00", "1 jam lagi", "nanti malam". Kosong = ~2 jam lagi.',
+            required: false,
+          },
+          {
+            name: 'topic_key',
+            type: 'string',
+            description: 'Kunci topik untuk dedup: commute_leave / commute_home / topik unik singkat',
+            required: false,
+          },
+        ],
         enabled: true,
         builtin: true,
         source: 'builtin',

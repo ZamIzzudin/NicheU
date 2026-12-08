@@ -63,10 +63,143 @@ export class ProactiveService {
         userId,
         status: 'pending',
         dueAt: { $lte: until },
-        type: { $in: ['idle_nudge', 'activity_start', 'activity_end', 'midday_checkin'] },
+        type: {
+          $in: [
+            'idle_nudge',
+            'activity_start',
+            'activity_end',
+            'midday_checkin',
+            'commute_leave',
+            'commute_home',
+          ],
+        },
       },
       { $set: { dueAt: until } }
     );
+  }
+
+  /**
+   * Follow-up atas permintaan user ("nanti kabarin ya kalau udah berangkat").
+   * Dipanggil agent via tool create_followup. Dedup dua arah:
+   * 1. topicKey sama masih pending hari ini → jangan dobel (schedule sudah
+   *    mencakup, mis. commute) → status 'already-covered'
+   * 2. user_request pending lain dengan topik sama → digantikan yang baru
+   */
+  async createFollowup(input: {
+    userId: string;
+    topic: string;
+    topicKey?: string;
+    when?: string;
+  }): Promise<{ status: string; dueAt?: Date; reason?: string }> {
+    const { userId, topic } = input;
+    if (!topic.trim()) return { status: 'error', reason: 'topic kosong' };
+
+    let dueAt: Date;
+    try {
+      dueAt = await this.parseWhenHint(input.when);
+    } catch {
+      return { status: 'error', reason: 'waktu tidak dipahami' };
+    }
+
+    const topicKey = (input.topicKey || '').trim().toLowerCase();
+    const now = new Date();
+    const dayEnd = new Date(now);
+    dayEnd.setHours(23, 59, 59, 999);
+
+    // Dedup 1: schedule-driven (commute dll.) sudah menunggu topik yang sama
+    if (topicKey) {
+      const covered = await this.db.proactive.findOne({
+        userId,
+        status: 'pending',
+        'payload.topicKey': topicKey,
+        dueAt: { $lte: dayEnd, $gte: now },
+      });
+      if (covered) {
+        return {
+          status: 'already-covered',
+          dueAt: covered.dueAt,
+          reason: `sudah ada ${covered.type} terjadwal hari ini`,
+        };
+      }
+    }
+
+    // Dedup 2: ganti user_request pending dengan topic serupa (bukan dobel)
+    if (topicKey) {
+      await this.db.proactive.updateMany(
+        {
+          userId,
+          status: 'pending',
+          type: 'user_request',
+          'payload.topicKey': topicKey,
+        },
+        { $set: { status: 'cancelled', error: 'superseded-by-new-request' } }
+      );
+    }
+
+    await this.db.proactive.insertOne({
+      userId,
+      type: 'user_request',
+      dueAt,
+      payload: {
+        topic: topic.slice(0, 300),
+        topicKey: topicKey || undefined,
+        textHint: topic.slice(0, 120),
+      },
+      status: 'pending',
+      createdAt: new Date(),
+    } as any);
+
+    return { status: 'created', dueAt };
+  }
+
+  /** Parse petunjuk waktu natural untuk follow-up user_request. */
+  private async parseWhenHint(when?: string): Promise<Date> {
+    const text = (when || '').trim().toLowerCase();
+    const now = new Date();
+    if (!text) return new Date(now.getTime() + 2 * 60 * 60 * 1000); // default ~2 jam
+
+    // Relatif: "n jam lagi" / "45 menit lagi" / "nanti malam"
+    const hours = text.match(/(\d+(?:[.,]\d+)?)\s*(?:jam|j)\b/);
+    if (hours) return new Date(now.getTime() + Math.round(parseFloat(hours[1].replace(',', '.')) * 3600_000));
+    const mins = text.match(/(\d+)\s*(?:menit|mnt|mnt)\b/);
+    if (mins) return new Date(now.getTime() + parseInt(mins[1], 10) * 60_000);
+    if (/nanti\s*(malam|malem)/.test(text)) {
+      const d = new Date(now);
+      d.setHours(20, 0, 0, 0);
+      if (d <= now) d.setDate(d.getDate() + 1);
+      return d;
+    }
+    if (/nanti\s*(siang|sore|pagi)/.test(text)) {
+      const d = new Date(now);
+      const hour = /siang/.test(text) ? 12 : /sore/.test(text) ? 16 : 9;
+      d.setHours(hour, 0, 0, 0);
+      if (d <= now) d.setDate(d.getDate() + 1);
+      return d;
+    }
+    if (/besok/.test(text)) {
+      const d = new Date(now);
+      d.setDate(d.getDate() + 1);
+      d.setHours(9, 0, 0, 0);
+      return d;
+    }
+
+    // Absolut: "jam 18:00" / "18:00"
+    const abs = text.match(/(?:jam\s*)?(\d{1,2})[:.](\d{2})/);
+    if (abs) {
+      const d = new Date(now);
+      d.setHours(parseInt(abs[1], 10), parseInt(abs[2], 10), 0, 0);
+      if (d <= now) d.setDate(d.getDate() + 1);
+      return d;
+    }
+    const absHour = text.match(/(?:jam\s*)(\d{1,2})\b/);
+    if (absHour) {
+      const d = new Date(now);
+      d.setHours(parseInt(absHour[1], 10), 0, 0, 0);
+      if (d <= now) d.setDate(d.getDate() + 1);
+      return d;
+    }
+
+    return new Date(now.getTime() + 2 * 60 * 60 * 1000);
   }
 
   async processDue(
@@ -122,6 +255,25 @@ export class ProactiveService {
           { $set: { status: 'cancelled', error: 'dedup-recent-same-type' } }
         );
         return 0;
+      }
+
+      // Dedup topik (6 jam): schedule-driven dan user_request dengan topicKey
+      // sama tidak boleh dobel kabar (mis. kabar berangkat).
+      const topicKey = (claimed.payload as any)?.topicKey;
+      if (topicKey) {
+        const recentTopic = await this.db.proactive.countDocuments({
+          userId,
+          status: 'sent',
+          'payload.topicKey': topicKey,
+          sentAt: { $gte: new Date(Date.now() - 6 * 60 * 60_000) },
+        });
+        if (recentTopic > 0) {
+          await this.db.proactive.updateOne(
+            { _id: (claimed as any)._id },
+            { $set: { status: 'cancelled', error: 'dedup-topic-already-sent' } }
+          );
+          return 0;
+        }
       }
 
       const text = await this.compose(userId, persona, claimed);
@@ -277,24 +429,31 @@ WAJIB patuhi waktu: sekarang ${clock.periodLabel} jam ${clock.time}.
 JANGAN menyapa dengan periode yang salah (contoh dilarang: ${clock.antiPatterns.join(', ') || '-'}).
 ${clock.behaviorHint}
 
-PENTING — BACA KONTEKS DULU:
-1. Baca "Konteks percakapan" dan "Memori penting" di bawah sebelum menulis.
-2. JANGAN menanyakan hal yang sudah terjawab / sudah dibahas hari ini (mis. user sudah bilang "udah pulang" — jangan tanya "udah pulang belum?").
-3. Kalau topik event ini sudah disinggung user, sambungkan saja secara natural (mis. "tadi katanya udah sampe rumah, gimana?"); jangan tanya ulang.
-4. Perhatikan "Pesan proaktif terkirim baru-baru ini" — JANGAN ulangi pertanyaan/topik yang sama persis.
-5. Kalau konteks tidak punya info terkait, baru tanya yang wajar dan variatif.
-6. Kalau ada "KONDISI TERAKHIR USER", itu status terbaru user (paling akurat) — JANGAN menanyakan ulang kondisi itu. Contoh: kondisi "udah sampai rumah" → DILARANG tanya "masih di kantor?" / "udah pulang?"; sambungkan saja kabar setelahnya.`;
+PENTING — BACA KONTEKS DULU (URUTAN PRIORITAS):
+1. Paling atas ada "KONDISI TERAKHIR USER" — itu FAKTA TERBARU tentang user dan mengalahkan semua tebakan. Contoh: kondisi "udah sampai rumah" → DILARANG TOTAL bertanya "masih di kantor?" / "udah pulang belum?"; sambungkan kabar SETELAHNYA (mis. "udah makan malam belum di rumah?").
+2. Baca "Konteks percakapan" dan "Memori penting" sebelum menulis. Kalau user sudah menyebut sesuatu di situ, ANGGAP SUDAH TAHU itu.
+3. JANGAN menanyakan hal yang sudah terjawab / sudah dibahas hari ini (mis. user sudah bilang "udah pulang" — jangan tanya "udah pulang belum?").
+4. Kalau topik event ini sudah disinggung user, sambungkan saja secara natural (mis. "tadi katanya udah sampe rumah, gimana?"); jangan tanya ulang.
+5. Perhatikan "Pesan proaktif terkirim baru-baru ini" — JANGAN ulangi pertanyaan/topik yang sama persis.
+6. Kalau konteks tidak punya info terkait, baru tanya yang wajar dan variatif.
+7. Kalau "Tipe event" = user_request, tulis pesan yang menepati permintaan user (lihat "Topik") — pesan dari Nisa yang menepati janji.
+8. Untuk tipe commute: kabari seolah baru terjadi ("baru berangkat nih", "baru nyampe rumah") — natural, bukan laporan.
+`;
 
     const user = `${clock.promptBlock}
 
 Tipe event: ${msg.type}
+Topik: ${(msg.payload as any)?.topic || msg.payload.textHint || '-'}
 Hint: ${msg.payload.textHint || '-'}
 Aktivitas: ${msg.payload.activityTitle || '-'}
 Persona: ${persona ? `${persona.name}, traits=${persona.traits.join(',')}` : 'pasangan hangat'}
-${moodContext ? `Mood:\n${moodContext}\n` : ''}
+${stateContext ? `KONDISI TERAKHIR USER (FAKTA TERBARU — prioritas #1):
+${stateContext}
+` : ''}${moodContext ? `Mood:
+${moodContext}
+` : ''}
 Jadwal hari ini:
-${scheduleContext}
-${stateContext ? `\n${stateContext}\n` : ''}${conversationContext ? `\nKonteks percakapan:\n${conversationContext}\n` : ''}
+${scheduleContext}${conversationContext ? `\n\nKonteks percakapan:\n${conversationContext}\n` : ''}
 ${memoryContext ? `\nMemori penting:\n${memoryContext}\n` : ''}
 ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProactiveContext}\n` : ''}
 `;

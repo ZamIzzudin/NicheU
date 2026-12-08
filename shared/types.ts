@@ -8,7 +8,7 @@ export type MemoryCategory =
   | 'task'
   | 'goal';
 
-export type ToolCategory = 'productivity' | 'information' | 'lifestyle' | 'system' | 'custom';
+export type ToolCategory = 'productivity' | 'information' | 'lifestyle' | 'relationship' | 'system' | 'custom';
 
 export type ActivityStatus = 'planned' | 'ongoing' | 'done' | 'skipped';
 
@@ -18,7 +18,10 @@ export type ProactiveType =
   | 'activity_end'
   | 'midday_checkin'
   | 'evening_wrap'
+  | 'commute_leave'
+  | 'commute_home'
   | 'idle_nudge'
+  | 'user_request'
   | 'custom';
 
 export type ProactiveStatus = 'pending' | 'sending' | 'sent' | 'cancelled' | 'failed';
@@ -226,6 +229,10 @@ export interface Activity {
   endAt: Date;
   status: ActivityStatus;
   note?: string;
+  /** true = agenda bisa digeser/dilewat (kumpul santai, olahraga ringan);
+   *  false = penting & sulit dilewat (meeting kerja, ujian les). Dipakai
+   *  untuk menjawab "kamu kosong nggak malam ini?" secara realistis. */
+  flexible?: boolean;
   notifiedStart?: boolean;
   notifiedEnd?: boolean;
 }
@@ -294,6 +301,11 @@ export interface ProactiveMessage {
     textHint?: string;
     activityId?: string;
     activityTitle?: string;
+    /** Kunci topik untuk dedup antar sumber trigger (schedule vs permintaan
+     *  user), mis. "commute_leave" — cegah follow-up chat dobel. */
+    topicKey?: string;
+    /** Topik spesifik dari permintaan user (untuk compose kontekstual). */
+    topic?: string;
   };
   status: ProactiveStatus;
   createdAt: Date;
