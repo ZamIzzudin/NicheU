@@ -28,6 +28,25 @@ const CATEGORY_COLORS: Record<string, string> = {
   goal: '#b8548f',
 };
 
+const CATEGORY_LABELS: Record<string, string> = {
+  self: 'diri Nisa',
+  friend: 'teman',
+  preference: 'preferensi',
+  fact: 'fakta',
+  event: 'event',
+  relationship: 'relasi',
+  task: 'tugas',
+  goal: 'tujuan',
+};
+
+function escapeHtml(s: string): string {
+  return s
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
 function colorOf(n: GraphNode): string {
   if (n.category === 'friend') return CATEGORY_COLORS.friend;
   if (n.about === 'self' || n.category === 'self') return CATEGORY_COLORS.self;
@@ -70,9 +89,29 @@ export default function MemoryGraph() {
         const el = containerRef.current!;
         graph = ForceGraph3D()(el)
           .graphData({ nodes: nodes.map((n) => ({ ...n, val: n.importance })), links })
-          .nodeLabel((n: any) =>
-            `${n.category === 'self' ? '🧠 ' : ''}${n.label} (importance ${n.importance})`
-          )
+          .nodeLabel((n: any) => {
+            const color = colorOf(n);
+            const cat = CATEGORY_LABELS[n.category] || n.category;
+            const label = escapeHtml(String(n.label));
+            const imp = Number(n.importance);
+            const date = new Date(n.createdAt).toLocaleDateString('id-ID', {
+              day: 'numeric',
+              month: 'short',
+              year: 'numeric',
+            });
+            return `
+<div style="max-width:260px">
+  <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;">
+    <span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${color};"></span>
+    <span style="font-size:9px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${color};">${cat}</span>
+    <span style="margin-left:auto;font-size:9px;color:#a39788;">imp ${imp.toFixed(2)}</span>
+  </div>
+  <div style="font-size:11px;font-weight:600;line-height:1.45;color:#f5f0e8;">${label}</div>
+  <div style="margin-top:5px;font-size:9px;color:#a39788;">${
+      n.about === 'self' ? 'tentang Nisa' : 'tentang kamu'
+    } · ${date}</div>
+</div>`;
+          })
           .nodeColor((n: any) => colorOf(n))
           .nodeVal((n: any) => Math.max(1, n.importance / 2))
           .linkColor(() => 'rgba(232, 213, 184, 0.30)')
