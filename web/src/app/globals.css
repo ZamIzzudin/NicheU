@@ -81,8 +81,8 @@ body {
   /* tooltip graf memori (3d-force-graph) — teks terang di atas kanvas gelap */
   .node-label,
   .graph-tooltip {
-    color: #f5f0e8 !important;
-    background: rgba(20, 14, 9, 0.9) !important;
+    color: #e8eaed !important;
+    background: rgba(28, 31, 34, 0.92) !important;
     padding: 4px 8px !important;
     border-radius: 6px !important;
     font-size: 11px !important;

@@ -104,20 +104,20 @@ export default function MemoryGraph() {
   <div style="display:flex;align-items:center;gap:6px;margin-bottom:5px;">
     <span style="display:inline-block;width:8px;height:8px;border-radius:99px;background:${color};"></span>
     <span style="font-size:9px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:${color};">${cat}</span>
-    <span style="margin-left:auto;font-size:9px;color:#a39788;">imp ${imp.toFixed(2)}</span>
+    <span style="margin-left:auto;font-size:9px;color:#9aa0a6;">imp ${imp.toFixed(2)}</span>
   </div>
-  <div style="font-size:11px;font-weight:600;line-height:1.45;color:#f5f0e8;">${label}</div>
-  <div style="margin-top:5px;font-size:9px;color:#a39788;">${
+  <div style="font-size:11px;font-weight:600;line-height:1.45;color:#e8eaed;">${label}</div>
+  <div style="margin-top:5px;font-size:9px;color:#9aa0a6;">${
       n.about === 'self' ? 'tentang Nisa' : 'tentang kamu'
     } · ${date}</div>
 </div>`;
           })
           .nodeColor((n: any) => colorOf(n))
           .nodeVal((n: any) => Math.max(1, n.importance / 2))
-          .linkColor(() => 'rgba(232, 213, 184, 0.30)')
+          .linkColor(() => 'rgba(200, 205, 212, 0.28)')
           .linkOpacity(0.5)
           .linkWidth((l: any) => Math.max(0.5, (l.weight || 0.2) * 2))
-          .backgroundColor('#241a12')
+          .backgroundColor('#24272b')
           .width(el.clientWidth)
           .height(520);
 
@@ -163,7 +163,7 @@ export default function MemoryGraph() {
       ) : (
         <div
           ref={containerRef}
-          style={{ width: '100%', height: 520, borderRadius: 12, background: '#241a12' }}
+          style={{ width: '100%', height: 520, borderRadius: 12, background: '#24272b' }}
         />
       )}
     </div>
