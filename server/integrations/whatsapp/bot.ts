@@ -1978,6 +1978,18 @@ export class WhatsAppBot {
       })
       .catch(() => null);
 
+    // Drama yang BENAR-BENAR diceritakan di balasan ini baru ditandai
+    // "diceritakan" (token judulnya muncul di teks) — bukan sekadar di-inject
+    // sebagai bahan konteks.
+    if (dramaContext && reply) {
+      this.dramaService!
+        .markDiscussedIfReferenced(userId, reply)
+        .then((n: number) => {
+          if (n > 0) console.log(`🎭 [drama] diceritakan via chat: ${n} peristiwa`);
+        })
+        .catch(() => null);
+    }
+
     await this.proactiveService.enqueueIdleNudge(userId);
     console.log(
       `✓ Response sent (${reply ? this.splitIntoBubbles(reply).length : 0} bubbles${

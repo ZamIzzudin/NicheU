@@ -850,6 +850,31 @@ Aturan:
   }
 
   /**
+   * Tandai HANYA peristiwa yang benar-benar MUNCUL di teks yang terkirim.
+   * Konteks drama di prompt itu BAHAN cerita — bukan jaminan diceritakan.
+   * Rule cocok: ≥2 token khas dari judul muncul di teks, atau 1 token
+   * panjang (≥7 huruf). Mencegah "diceritakan" massal yang menandai semua
+   * kartu padahal belum diceritakan.
+   */
+  async markDiscussedIfReferenced(userId: string, text: string): Promise<number> {
+    if (!text || !text.trim()) return 0;
+    const events = await this.db.lifeEvents
+      .find({ userId, status: { $in: ['pending', 'active'] } })
+      .toArray();
+    const hay = ` ${text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ')} `;
+    const matched: string[] = [];
+    for (const ev of events) {
+      const tokens = titleTokens(ev.title || '');
+      const hits = tokens.filter((tk) => hay.includes(` ${tk} `));
+      if (hits.length >= 2 || (hits.length === 1 && hits[0].length >= 7)) {
+        matched.push(String(ev._id));
+      }
+    }
+    if (matched.length) await this.markDiscussed(matched);
+    return matched.length;
+  }
+
+  /**
    * Sweep: active yang dibahas > 24 jam lalu → resolved (mood terpengaruh);
    * pending kedaluwarsa → berlalu diam-diam (efek kecil).
    */
@@ -1080,14 +1105,14 @@ Aturan:
             status: 'pending',
             createdAt: new Date(),
           } as any);
+          n++; // hanya hitung yang BARU diantrekan
         }
       } catch {
         /* optional */
       }
-      await this.db.lifeEvents
-        .updateOne({ _id: ev._id }, { $set: { status: 'active', discussedAt: new Date(), updatedAt: new Date() } })
-        .catch(() => null);
-      n++;
+      // JANGAN tandai discussedAt di sini — follow-up baru DIANTREKAN, belum
+      // terkirim. Penandaan kini terjadi saat teks benar-benar terkirim
+      // (markDiscussedIfReferenced di compose/processDue path).
     }
     return n;
   }
@@ -2071,4 +2096,23 @@ function zonedDateTime(dateISO: string, time: string): Date {
   const [y, m, d] = dateISO.split('-').map(Number);
   const [hh, mm] = time.split(':').map(Number);
   return new Date(Date.UTC(y, m - 1, d, hh - 7, mm, 0));
+}
+
+const TITLE_STOPWORDS = new Set([
+  'yang', 'dengan', 'untuk', 'dari', 'lagi', 'baru', 'sudah', 'belum', 'udah',
+  'dia', 'aku', 'kamu', 'nisa', 'mba', 'sama', 'soal', 'tentang', 'pagi',
+  'siang', 'sore', 'malam', 'hari', 'besok', 'kemarin', 'teman', 'kantor',
+  'kerja', 'buat', 'karena', 'sampai', 'habis', 'sebelum', 'sesudah', 'tapi',
+  'kayak', 'gak', 'nggak', 'banget', 'dikit', 'banyak', 'cuma', 'jam',
+  'mau', 'pengen', 'ini', 'itu', 'dan', 'atau', 'kalau', 'kalo', 'bila',
+  'kalinya', 'sendiri', 'sama-sama', 'waktu', 'satu', 'dua', 'kali',
+]);
+
+/** Token khas dari judul peristiwa (untuk deteksi "benar-benar diceritakan"). */
+function titleTokens(title: string): string[] {
+  return title
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !TITLE_STOPWORDS.has(w));
 }

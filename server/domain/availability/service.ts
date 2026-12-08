@@ -108,6 +108,29 @@ export class AvailabilityService {
       };
     }
 
+    // UJUNG MALAM: aktivitas terakhir hari ini sudah selesai → dia sudah
+    // beristirahat. Menutup celah antara akhir jadwal (mis. "Persiapan
+    // tidur" tamat 23:00) dan mulai quiet hours (23:30) yang membuat dia
+    // dianggap "free" dan membalas instan larut malam.
+    if (
+      sched &&
+      sched.activities.length &&
+      this.endsAtNight(sched)
+    ) {
+      const lastEnd = sched.activities.reduce(
+        (mx, a) => Math.max(mx, new Date(a.endAt).getTime()),
+        0
+      );
+      if (Date.now() > lastEnd + 30_000) {
+        const wake = this.wakeTimeToday();
+        return {
+          status: 'asleep',
+          freeAt: wake,
+          reason: `sudah istirahat — harinya sudah tamat (bangun sekitar ${formatTimeInTz(wake)})`,
+        };
+      }
+    }
+
     return { status: 'free', reason: 'bebas' };
   }
 
@@ -467,6 +490,18 @@ export class AvailabilityService {
   private async getTodaySchedule(userId: string): Promise<DailySchedule | null> {
     const date = formatDateInTz(new Date(), env.timezone);
     return this.db.schedules.findOne({ userId, date });
+  }
+
+  /** Hari ini sah dianggap berakhir di malam hari (jadwal normal 05:45–23:00)?
+   *  Menjaga agar jadwal degenerate (berakhir siang) tidak dianggap
+   *  "dia sudah tidur" sepanjang sisa hari. */
+  private endsAtNight(sched: DailySchedule): boolean {
+    let lastEnd = 0;
+    for (const a of sched.activities) lastEnd = Math.max(lastEnd, new Date(a.endAt).getTime());
+    if (!lastEnd) return false;
+    const hhmm = formatTimeInTz(new Date(lastEnd), env.timezone);
+    const hour = Number(hhmm.split(':')[0]);
+    return hour >= 20 || hour < 5; // tamat malam / lewat tengah malam
   }
 
   private isSleepTime(): boolean {

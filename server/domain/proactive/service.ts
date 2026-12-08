@@ -26,7 +26,7 @@ export class ProactiveService {
     private memoryService?: MemoryService,
     private userStateService?: UserStateService,
     private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> },
-    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void>; openLoopContext?: (userId: string) => Promise<string>; friendContext?: (userId: string, persona: PersonaProfile | null) => Promise<string> },
+    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds?: (userId: string) => Promise<string[]>; markDiscussed?: (ids: string[]) => Promise<void>; markDiscussedIfReferenced?: (userId: string, text: string) => Promise<number>; openLoopContext?: (userId: string) => Promise<string>; friendContext?: (userId: string, persona: PersonaProfile | null) => Promise<string> },
     private availabilityService?: { checkNow: (userId: string) => Promise<{ status: string; reason: string; freeAt?: Date; activity?: { title: string; endsAt: Date } }> },
     private weatherService?: { context: () => Promise<string> },
     private cycleService?: {
@@ -497,15 +497,16 @@ export class ProactiveService {
 
     // ===== Drama kehidupan: hal yang lagi ia alami — bahan cerita =====
     let dramaContext = '';
-    let dramaIds: string[] = [];
+    let dramaInjected = false;
     if (this.dramaService && ['midday_checkin', 'evening_wrap', 'commute_home', 'idle_nudge', 'morning_greeting'].includes(msg.type)) {
       try {
         const ctx = await this.dramaService.activeContext(userId);
         if (ctx) {
           dramaContext = ctx;
-          dramaIds = await this.dramaService.activeIds(userId);
-          // Tandai dibahas — 24 jam kemudian resolve (mood terpengaruh)
-          await this.dramaService.markDiscussed(dramaIds);
+          dramaInjected = true;
+          // PENANDAAN DITUNDA ke setelah teks jadi: konteks = BAHAN cerita,
+          // bukan jaminan diceritakan. Hanya yang benar-benar muncul di
+          // teks terkirim yang dihitung "diceritakan".
         }
       } catch {
         /* optional */
@@ -678,12 +679,35 @@ ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProact
         { temperature: 0.95 }
       );
       const text = result.content.trim();
-      if (text) return text.slice(0, 700);
+      if (text) {
+        await this.markDramaReferenced(userId, text, dramaInjected);
+        return text.slice(0, 700);
+      }
     } catch (error) {
       console.warn('Proactive compose failed, using template:', (error as Error).message);
     }
 
-    return this.template(msg, mood);
+    const fallback = this.template(msg, mood);
+    await this.markDramaReferenced(userId, fallback, dramaInjected);
+    return fallback;
+  }
+
+  /** Tandai drama yang BENAR-BENAR muncul di teks yang terkirim. */
+  private async markDramaReferenced(
+    userId: string,
+    text: string,
+    dramaInjected: boolean
+  ): Promise<void> {
+    if (!dramaInjected || !this.dramaService) return;
+    try {
+      const svc = this.dramaService as { markDiscussedIfReferenced?: (u: string, t: string) => Promise<number> };
+      if (typeof svc.markDiscussedIfReferenced === 'function') {
+        const n = await svc.markDiscussedIfReferenced(userId, text);
+        if (n > 0) console.log(`🎭 [drama] diceritakan via proaktif: ${n} peristiwa`);
+      }
+    } catch {
+      /* optional */
+    }
   }
 
   private template(msg: ProactiveMessage, mood: DailyMood | null): string {

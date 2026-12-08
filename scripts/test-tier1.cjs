@@ -33,6 +33,9 @@ function oid() { return String(++idCounter).padStart(24, '0'); }
 function matches(q) {
   return (d) => {
     for (const [k, v] of Object.entries(q || {})) {
+      const cur = k.includes('.')
+        ? k.split('.').reduce((o, part) => (o == null ? undefined : o[part]), d)
+        : d[k];
       if (k === '_id') {
         if (v && typeof v === 'object' && v.$in) {
           if (!v.$in.some((x) => String(x) === String(d._id))) return false;
@@ -42,13 +45,13 @@ function matches(q) {
         continue;
       }
       if (v && typeof v === 'object' && !Array.isArray(v)) {
-        const val = d[k];
+        const val = cur;
         if (v.$regex && !v.$regex.test(String(val))) return false;
         if (v.$gte && !(new Date(val) >= new Date(v.$gte) || val >= v.$gte)) return false;
         if (v.$lt && !(new Date(val) < new Date(v.$lt) || val < v.$lt)) return false;
         if (v.$lte && !(new Date(val) <= new Date(v.$lte) || val <= v.$lte)) return false;
         if (v.$in && !v.$in.includes(val)) return false;
-      } else if (d[k] !== v) return false;
+      } else if (cur !== v) return false;
     }
     return true;
   };
@@ -79,6 +82,11 @@ const db = {
       const doc = lifeEvents.find((d) => matches(q)(d));
       if (doc) { Object.assign(doc, upd.$set || {}); if (upd.$push?.texts) doc.texts.push(upd.$push.texts); }
       return { modifiedCount: 1 };
+    },
+    updateMany: async (q, upd) => {
+      const docs = lifeEvents.filter((d) => matches(q)(d));
+      for (const doc of docs) Object.assign(doc, upd.$set || {});
+      return { modifiedCount: docs.length };
     },
   },
   proactive: {
@@ -175,9 +183,15 @@ const persona = {
   t('kejadian user layak ditanyakan', asked, 1);
   const askMsg = proactiveDocs.find((p) => p.type === 'user_event_check');
   t('pesan proaktif penanya terjadwal', !!askMsg && askMsg.payload.topic.includes('Interview'), true);
-  t('status jadi active (masuk konteks chat)', lifeEvents.find((e) => e._id === userEv._id).status, 'active');
+  t('status tetap pending — belum terkirim ke user', lifeEvents.find((e) => e._id === userEv._id).status, 'pending');
   const again = await drama.checkUserEvents('u1');
   t('idempotent — tidak dobel tanya', again, 0);
+  // Pertanyaan terkirim (teksnya menyebut judul) → baru "diceritakan"
+  const marked = await drama.markDiscussedIfReferenced(
+    'u1',
+    'sayangg gimana hasil interview kerja di tokopedianya?'
+  );
+  t('terkirim & menyebut judul → active', marked >= 1 && lifeEvents.find((e) => e._id === userEv._id).status, 'active');
 
   const ctx = await drama.activeContext('u1');
   t('activeContext memuat bagian KEJADIAN HIDUP DIA', ctx.includes('KEJADIAN HIDUP DIA'), true);
