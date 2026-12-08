@@ -326,25 +326,45 @@ function PersonaPanel() {
       </div>
 
       {persona.selfProfile ? (
-        <div className="mt-6 rounded-xl border border-lavender/30 bg-lavender-pale p-5">
+        <div className="mt-6 rounded-xl border border-ink/10 bg-cream p-5">
           <div className="mb-3 flex items-center justify-between">
-            <h3 className="font-display text-lg font-bold text-lavender-ink">Kehidupan & diri Nisa</h3>
-            <span className="pill-tag bg-lavender-pale text-lavender-ink">self-profile</span>
+            <h3 className="font-display text-lg font-bold text-brown">Kehidupan & diri Nisa</h3>
+            <span className="pill-tag bg-cream-deep text-ink-soft">self-profile</span>
           </div>
-          <div className="grid gap-4 text-sm md:grid-cols-2">
+          <div className="grid gap-5 text-sm md:grid-cols-2">
             <div className="md:col-span-2">
-              <div className="eyebrow mb-1 text-lavender-ink/70">Bio</div>
+              <div className="eyebrow mb-2">Bio</div>
               <p className="whitespace-pre-line text-ink-soft">{persona.selfProfile.bio}</p>
             </div>
-            <div className="md:col-span-2">
-              <div className="eyebrow mb-1 text-lavender-ink/70">Interests</div>
-              <p className="text-ink-soft">
-                {persona.selfProfile.interests?.join(' • ') || '-'}
-              </p>
+            <div>
+              <div className="eyebrow mb-2">Interests</div>
+              {persona.selfProfile.interests?.length ? (
+                <ul className="space-y-1.5 text-ink-soft">
+                  {persona.selfProfile.interests.map((it, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-sage-deep/70" />
+                      <span>{it}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-ink-soft">-</p>
+              )}
             </div>
-            <div className="md:col-span-2">
-              <div className="eyebrow mb-1 text-lavender-ink/70">Long-term goals</div>
-              <p className="text-ink-soft">{persona.selfProfile.longTermGoals?.join(' • ') || '-'}</p>
+            <div>
+              <div className="eyebrow mb-2">Long-term goals</div>
+              {persona.selfProfile.longTermGoals?.length ? (
+                <ul className="space-y-1.5 text-ink-soft">
+                  {persona.selfProfile.longTermGoals.map((it, i) => (
+                    <li key={i} className="flex items-start gap-2">
+                      <span className="mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full bg-mustard-ink/70" />
+                      <span>{it}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-ink-soft">-</p>
+              )}
             </div>
           </div>
         </div>
