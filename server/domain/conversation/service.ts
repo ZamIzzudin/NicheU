@@ -187,20 +187,21 @@ export class ConversationService {
       if (!userPart && !replyPart) return;
 
       const turnLog =
-        `[${turn.clockLabel}] ${userPart ? `Dia: ${userPart}` : '(Dia tidak bicara)'}` +
+        `[${turn.clockLabel}] ${userPart ? `Dia: ${userPart}` : '(kamu yang mengawali giliran ini — Dia belum membales)'}` +
         (replyPart ? `\n[${turn.clockLabel}] Kamu (Nisa): ${replyPart}` : '\n(Kamu tidak membalas giliran ini — diam/react saja)');
 
       const system =
-        'Kamu kurator REKAP percakapan WhatsApp seharian. REKAP = catatan fakta penting DUA ARAH ' +
-        '(peristiwa, pergerakan, kegiatan, mood kuat, janji, topik yang masih terbuka) dalam urutan waktu, super ringkas.\n' +
+        'Kamu kurator REKAP percakapan WhatsApp seharian. REKAP = jejak PERCAKAPAN KALIAN DUA ARAH sebagai satu konteks: ' +
+        'apa yang DIA ceritakan/tanyakan/putuskan/merasakan DAN apa yang KAMU (Nisa) jawab/ceritakan/ajukan/lakukan — ' +
+        'digabung dengan peristiwa & konteksnya (pergerakan, kegiatan, mood kuat, janji, topik yang masih terbuka).\n' +
         'TUGAS: gabungkan giliran baru ke rekap lama menjadi rekap terbaru.\n' +
         'ATURAN:\n' +
-        '1. Pertahankan fakta lama yang masih relevan; buang yang basi/sudah beres/terulang.\n' +
-        '2. Tambahkan fakta BARU dari KEDUA sisi — apa yang Dia lakukan/bilang, dan apa yang Kamu (Nisa) lakukan/bilang.\n' +
-        '3. Satu baris pendek per fakta, jam kasar bila ada, kronologis (terbaru di bawah).\n' +
-        '4. Maks ±25 baris / 1200 karakter. Kalau kepanjangan, padatkan fakta lama (gabungkan yang sejenis).\n' +
+        '1. Pertahankan benang percakapan lama yang masih hidup (pertanyaan belum terjawab, janji, topik terbuka, pendapat yang dipertukarkan); buang yang basi/sudah beres/terulang.\n' +
+        '2. Tambahkan dari GILIRAN BARU kedua sisi: kalau Dia bertanya dan Kamu menjawab, tulis keduanya sebagai satu benang ("Dia nanya X — aku jawab Y").\n' +
+        '3. Satu baris pendek per benang, jam kasar bila ada, kronologis (terbaru di bawah).\n' +
+        '4. Maks ±25 baris / 1200 karakter. Kalau kepanjangan, padatkan benang lama (gabungkan yang sejenis).\n' +
         '5. JANGAN mengarang fakta yang tidak ada. Jangan menyertakan basa-basi.\n' +
-        '6. Tulis dari sudut pandang netral-penekun (bukan dialog).\n' +
+        '6. Tulis dari sudut pandang netral-penekun (bukan dialog utuh — hasil sulingannya).\n' +
         'Balas HANYA isi rekap terbaru — tanpa judul, tanpa kutip, tanpa penjelasan.';
 
       const result = (await Promise.race([

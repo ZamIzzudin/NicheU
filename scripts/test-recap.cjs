@@ -130,7 +130,9 @@ function makeClient() {
     const svc = new ConversationService(db, client);
     await svc.updateRecap('u6', { userText: '', assistantReply: 'sayangg, aku udah sampai kantor nih. trans jakarta padet banget', clockLabel: '09:02' });
     const prompt = calls[0].messages[1].content;
-    t('inisiatif Nisa masuk rekap (tanpa teks user)', prompt.includes('sampai kantor') && prompt.includes('Dia tidak bicara'), true);
+    t('inisiatif Nisa masuk rekap (tandai belum dibales)', prompt.includes('sampai kantor') && prompt.includes('mengawali giliran ini'), true);
+    t('kurator diminta merekap percakapan dua arah', calls[0].messages[0].content.includes('PERCAKAPAN KALIAN DUA ARAH'), true);
+    t('tanya-jawab ditulis satu benang', calls[0].messages[0].content.includes('Dia nanya X — aku jawab Y'), true);
     t('balasan Nisa tercatat', store.conversations.u6.recap, 'rekap hasil');
   }
 
