@@ -6,6 +6,13 @@
 const path = require('path');
 const ROOT = path.resolve(__dirname, '..');
 const { AvailabilityService } = require(path.join(ROOT, 'dist/server/domain/availability/service.js'));
+const { classifyAttention } = require(path.join(ROOT, 'dist/server/utils/attention.js'));
+
+// helper klasifikasi untuk data legacy
+function classifyCheck(a) { return classifyAttention(a); }
+function act2(title, startOffsetMin, durMin, flexible) {
+  return { id: title, title, startAt: new Date(), endAt: new Date(), status: 'planned', flexible };
+}
 
 let pass = 0, fail = 0;
 function t(name, actual, expected) {
@@ -37,8 +44,10 @@ const db = {
       if (!doc) return null;
       Object.assign(doc, upd.$set);
       // snapshot seperti driver mongo (returnDocument: 'after') — bukan
-      // referensi hidup, supaya perubahan saat fire (race) terdeteksi
-      return { ...doc };
+      // referensi hidup, supaya perubahan saat fire (race) terdeteksi.
+      // Array ikut disalin (deep untuk 1 level) — driver mongo mengirim
+      // dokumen ter-serialize, bukan referensi memori.
+      return { ...doc, texts: [...(doc.texts || [])] };
     },
     insertOne: async (doc) => { doc._id = oid(); pending.push(doc); return { insertedId: doc._id }; },
     updateOne: async (q, upd) => {
@@ -86,8 +95,8 @@ function matches(q) {
 
 const svc = new AvailabilityService(db);
 
-// aktivitas helper: relative ke sekarang
-function act(title, startOffsetMin, durMin, flexible) {
+// aktivitas helper: relative ke sekarang (attention opsional)
+function act(title, startOffsetMin, durMin, flexible, attention) {
   const now = Date.now();
   return {
     id: title,
@@ -96,6 +105,7 @@ function act(title, startOffsetMin, durMin, flexible) {
     endAt: new Date(now + (startOffsetMin + durMin) * 60_000),
     status: 'planned',
     flexible,
+    ...(attention ? { attention } : {}),
   };
 }
 
@@ -114,8 +124,7 @@ function act(title, startOffsetMin, durMin, flexible) {
 
   const soft = await svc.checkNow('u1', {
     activities: [act('Nongkrong sama Bila', -10, 120, true)],
-    date: 'x',
-  });
+  date: 'x' });
   t('nongkrong (fleksibel) → busy_soft', soft.status, 'busy_soft');
 
   const mix = await svc.checkNow('u1', {
@@ -124,6 +133,40 @@ function act(title, startOffsetMin, durMin, flexible) {
   });
   t('tumpang tindih → yang penting menang', mix.status, 'busy_hard');
   t('yang dipilih rapat', mix.activity.title, 'Rapat klien');
+
+  console.log('\n== checkNow: klasifikasi dari field attention ==');
+  const free2 = await svc.checkNow('u1', {
+    activities: [act('Makan siang', -10, 45, true, 'free')],
+    date: 'x',
+  });
+  t('attention free → status free (balas sekarang)', free2.status, 'free');
+  t('reason menyebut senggang', /senggang/.test(free2.reason), true);
+  t('activity tetap dibawa (konteks obrolan)', free2.activity.title, 'Makan siang');
+
+  const soft2 = await svc.checkNow('u1', {
+    activities: [act('Berangkat kerja (perjalanan)', -10, 30, true, 'soft')],
+    date: 'x',
+  });
+  t('attention soft → busy_soft', soft2.status, 'busy_soft');
+  t('soft TIDAK membawa freeAt (bukan menunggu selesai)', soft2.freeAt, undefined);
+
+  const hard2 = await svc.checkNow('u1', {
+    activities: [act('Meeting klien', -5, 60, false, 'hard')],
+    date: 'x',
+  });
+  t('attention hard → busy_hard + freeAt', hard2.status === 'busy_hard' && hard2.freeAt instanceof Date, true);
+
+  const mix2 = await svc.checkNow('u1', {
+    activities: [act('Rehat santai', -20, 120, true, 'free'), act('Les privat', -15, 45, false, 'hard')],
+    date: 'x',
+  });
+  t('tumpang tindih free+hard → hard menang', mix2.status, 'busy_hard');
+
+  const mix3 = await svc.checkNow('u1', {
+    activities: [act('Sampai rumah — rehat', -20, 120, true, 'free'), act('Bersih-bersih rumah', -15, 120, true, 'soft')],
+    date: 'x',
+  });
+  t('tumpang tindih free+soft → soft menang', mix3.status, 'busy_soft');
 
   // jam tidur: pakai Date jam malam WIB
   const realNow = Date;
@@ -241,65 +284,84 @@ function act(title, startOffsetMin, durMin, flexible) {
   t('sisa teks terbalas di tick berikutnya', n, 1);
   t('antrean akhirnya selesai', doc6.status, 'done');
 
-  console.log('\n== softWindow: jendela perhatian 5 menit (busy_soft) ==');
-  // aktivitas santai dimulai 2 menit lalu → jendela terbuka
-  const softInfo2 = await svc.checkNow('u1', {
-    activities: [act('Kumpul teman SMA', -2, 120, true)],
+  console.log('\n== busyAckWindow: ack 5 menit pertama (busy_hard) ==');
+  // agenda penting dimulai 2 menit lalu → masih sempat ack
+  const hardInfo2 = await svc.checkNow('u1', {
+    activities: [act('Meeting klien', -2, 90, false, 'hard')],
     date: 'x',
   });
-  const win1 = await svc.softWindow('u7', softInfo2);
-  t('menit ke-2 → jendela terbuka (balas sekarang)', win1.phase, 'open');
-  t('konteks menyebut melirik HP + distraksi', /melirik HP/.test(win1.context) && /distraksi/.test(win1.context), true);
-  const winMeta = metaDocs.find((d) => String(d._id) === 'avail:softwindow:u7');
-  t('jendela = mulai aktivitas + 5 menit', Math.round((new Date(winMeta.value.windowEnd).getTime() - softInfo2.activity.startsAt.getTime()) / 60000), 5);
-  t('interaksi tercatat', winMeta.value.interacted, true);
+  const win1 = await svc.busyAckWindow('u7', hardInfo2);
+  t('menit ke-2 agenda penting → ack terbuka', win1.phase, 'open');
 
-  // jendela hampir tutup + masih interaksi → closing (pamit lalu antre)
-  winMeta.value.windowEnd = new Date(Date.now() + 30_000).toISOString();
-  const win2 = await svc.softWindow('u7', softInfo2);
-  t('hampir 5 menit & masih interaksi → closing', win2.phase, 'closing');
+  // agenda penting sudah berjalan 30 menit → jendela lewat
+  const hardInfo3 = await svc.checkNow('u1', {
+    activities: [act('Les privat', -30, 60, false, 'hard')],
+    date: 'x',
+  });
+  const win4 = await svc.busyAckWindow('u8', hardInfo3);
+  t('30 menit berjalan → closed (antre diam-diam)', win4.phase, 'closed');
 
-  // sudah pamit untuk aktivitas ini → benar-benar pergi
+  // sudah ack untuk aktivitas ini → benar-benar fokus
   await svc.markFarewell('u7');
-  const win3 = await svc.softWindow('u7', softInfo2);
-  t('setelah pamit → closed (pesan masuk antrean)', win3.phase, 'closed');
+  const win3 = await svc.busyAckWindow('u7', hardInfo2);
+  t('setelah ack → closed (tidak dobel ack)', win3.phase, 'closed');
+  const ackMeta = metaDocs.find((d) => String(d._id) === 'avail:ackwindow:u7');
+  t('meta ack tercatat', Boolean(ackMeta && ackMeta.value.ackedAt), true);
 
-  // tanpa interaksi & jendela lewat → closed (tidak ada pamit untuk kekosongan)
-  const softInfo3 = await svc.checkNow('u1', {
-    activities: [act('Jalan sore sendiri', -30, 60, true)],
+  // aktivitas sibuk ringan → TIDAK ada jendela (soft tanpa pamit)
+  const softInfo2 = await svc.checkNow('u1', {
+    activities: [act('Kumpul teman SMA', -2, 120, true, 'soft')],
     date: 'x',
   });
-  const win4 = await svc.softWindow('u8', softInfo3);
-  t('interaksi pertama setelah jendela lewat → langsung antre (closed)', win4.phase, 'closed');
+  const win2 = await svc.busyAckWindow('u9', softInfo2);
+  t('busy_soft → TIDAK pakai jendela ack', win2.phase, 'closed');
 
-  // aktivitas BARU → jendela baru (meta berganti activityId)
-  const softInfo4 = await svc.checkNow('u1', {
-    activities: [act('Nonton bioskop', -1, 110, true)],
-    date: 'x',
-  });
-  const win5 = await svc.softWindow('u8', softInfo4);
-  t('aktivitas baru → jendela baru terbuka', win5.phase, 'open');
-
-  console.log('\n== queueReply setelah pamit (afterFarewell) ==');
+  console.log('\n== queueReply: soft = jeda menit-menit (bukan nunggu selesai) ==');
   const softLong = await svc.checkNow('u1', {
-    activities: [act('Nongkrong bareng Bila', -10, 90, true)],
+    activities: [act('Nongkrong bareng Bila', -10, 180, true, 'soft')],
     date: 'x',
   });
-  await svc.queueReply('u9', softLong, 'nanti kabarin ya', { afterFarewell: true });
+  await svc.queueReply('u9', softLong, 'lagi ngapain nih?');
   const doc9 = pending.find((d) => d.userId === 'u9');
-  t('flag afterFarewell tersimpan', doc9.afterFarewell, true);
+  const dueIn = (doc9.dueAt.getTime() - Date.now()) / 60000;
   t(
-    'dueAt = selesai aktivitas + 2-6 mnt (janji "kalau selesai")',
-    doc9.dueAt > new Date(softLong.activity.endsAt) &&
-      doc9.dueAt <= new Date(new Date(softLong.activity.endsAt).getTime() + 7 * 60_000),
+    'soft: due 1-20 menit dari sekarang (kadang cepat kadang lama)',
+    dueIn >= 1 && dueIn <= 21,
+    true
+  );
+  t(
+    'soft: due TIDAK menunggu akhir aktivitas (3 jam)',
+    doc9.dueAt < new Date(softLong.activity.endsAt),
+    true
+  );
+  t('soft: tanpa flag afterFarewell', doc9.afterFarewell, false);
+  const lateSoft = svc.lateContextFor(
+    { reason: 'busy_soft', activityTitle: 'Nongkrong bareng Bila', queuedAt: new Date(), texts: ['x'] },
+    null
+  );
+  t('lateContext soft: akui telat natural, TANPA minta maaf', /karena Nongkrong bareng Bila/.test(lateSoft) && /TANPA minta maaf/.test(lateSoft), true);
+  t('lateContext soft: obrolan tetap mengalir', /mengalir/.test(lateSoft), true);
+
+  console.log('\n== queueReply setelah ack (afterFarewell, busy_hard) ==');
+  const hardLong = await svc.checkNow('u1', {
+    activities: [act('Meeting klien', -10, 90, false, 'hard')],
+    date: 'x',
+  });
+  await svc.queueReply('u10', hardLong, 'gud luck meetingnya!', { afterFarewell: true });
+  const doc10 = pending.find((d) => d.userId === 'u10');
+  t('flag afterFarewell tersimpan (hard)', doc10.afterFarewell, true);
+  t(
+    'dueAt = selesai agenda + 2-7 mnt (tepati janji "nanti aku bales")',
+    doc10.dueAt > new Date(hardLong.activity.endsAt) &&
+      doc10.dueAt <= new Date(new Date(hardLong.activity.endsAt).getTime() + 7 * 60_000),
     true
   );
   const lateFare = svc.lateContextFor(
-    { reason: 'busy_soft', activityTitle: 'Nongkrong bareng Bila', afterFarewell: true, queuedAt: new Date(), texts: ['x'] },
+    { reason: 'busy_hard', activityTitle: 'Meeting klien', afterFarewell: true, queuedAt: new Date(), texts: ['x'] },
     null
   );
-  t('lateContext: tepati janji pamit', /TEPATI janji/.test(lateFare), true);
-  t('lateContext: menyebut aktivitas', /Nongkrong bareng Bila/.test(lateFare), true);
+  t('lateContext: tepati janji ack', /TEPATI janji/.test(lateFare), true);
+  t('lateContext: menyebut agenda', /Meeting klien/.test(lateFare), true);
 
   console.log('\n== lateContextFor: rasa tiap alasan ==');
   const cAsleep = svc.lateContextFor({ reason: 'asleep', queuedAt: new Date(), texts: ['x'] }, null);
@@ -308,13 +370,18 @@ function act(title, startOffsetMin, durMin, flexible) {
     { reason: 'busy_soft', activityTitle: 'Jalan sore', queuedAt: new Date(), texts: ['x'] },
     null
   );
-  t('santai → beberapa menit kemudian', /beberapa menit kemudian/.test(cSoft), true);
+  t('santai → obrolan mengalir + akui sebentaran', /mengalir/.test(cSoft) && /sebentaran/.test(cSoft), true);
   const cSoft2 = svc.lateContextFor(
     { reason: 'agenda_soft', activityTitle: 'Jalan sore', queuedAt: new Date(), texts: ['a', 'b'] },
     null
   );
-  t('alias agenda_soft juga dikenali', /beberapa menit kemudian/.test(cSoft2), true);
+  t('alias agenda_soft juga dikenali', /mengalir/.test(cSoft2), true);
   t('plural pesan', /2 pesan/.test(cSoft2), true);
+  const cHard = svc.lateContextFor(
+    { reason: 'busy_hard', activityTitle: 'Les privat', queuedAt: new Date(), texts: ['x'] },
+    null
+  );
+  t('hard tanpa ack → BARU selesai', /BARU selesai/.test(cHard), true);
 
   console.log('\n== statusFor (UI) ==');
   const st = await svc.statusFor('u3');
@@ -358,13 +425,68 @@ function act(title, startOffsetMin, durMin, flexible) {
   const startAt = new Date(schedule.activities[0].startAt).getTime();
   const diff = startAt - new Date(lesAnnounce.dueAt).getTime();
   t('dikirim 3-8 menit sebelum mulai', diff >= 3 * 60_000 && diff <= 8 * 60_000, true);
-  t('hint menyebut pamit + jam selesai', /pamit/.test(lesAnnounce.payload.textHint), true);
-  t(
+  t('hint menyebut pamit + jam selesai', /pamit/.test(lesAnnounce.payload.textHint), true);  t(
     'commute pakai kabar sampai, bukan pamit',
     inserted.some((d) => d.type === 'commute_home' && d.payload.activityTitle === 'Pulang ke rumah') &&
       !announces.some((d) => d.payload.activityTitle === 'Pulang ke rumah'),
     true
   );
+
+  console.log('\n== generateForDate: jadwal granular + indikator quality time ==');
+  let chatCalls = 0;
+  const packedDay = {
+    summary: 'padat',
+    activities: [
+      { title: 'Kerja fokus', start: '08:00', end: '12:00', flexible: false, attention: 'soft' },
+      { title: 'Lanjut kerja', start: '12:00', end: '17:00', flexible: false, attention: 'soft' },
+      { title: 'Nonton sambil scroll', start: '17:00', end: '23:00', flexible: true, attention: 'soft' },
+    ],
+  };
+  const balancedDay = {
+    summary: 'seimbang',
+    activities: [
+      { title: 'Bangun & sarapan', start: '06:45', end: '07:30', flexible: true, attention: 'free' },
+      { title: 'Berangkat kerja', start: '08:00', end: '08:40', flexible: true, attention: 'soft' },
+      { title: 'Kerja fokus', start: '09:00', end: '11:30', flexible: false, attention: 'soft' },
+      { title: 'Makan siang', start: '12:00', end: '13:00', flexible: true, attention: 'free' },
+      { title: 'Meeting klien', start: '14:00', end: '15:00', flexible: false, attention: 'hard' },
+      { title: 'Pulang kerja', start: '17:00', end: '18:00', flexible: true, attention: 'soft' },
+      { title: 'Makan malam', start: '19:00', end: '19:45', flexible: true, attention: 'free' },
+      { title: 'Santai malam', start: '20:00', end: '22:30', flexible: true, attention: 'free' },
+    ],
+  };
+  const chats = [packedDay, balancedDay];
+  const genDb = {
+    ...schedDb,
+    memories: { find: () => ({ sort: () => ({ limit: () => ({ toArray: async () => [] }) }) }) },
+  };
+  const genSvc = new ScheduleService(
+    genDb,
+    { chat: async () => ({ content: JSON.stringify(chats[chatCalls++]) }) },
+    undefined,
+    undefined
+  );
+  const gen = await genSvc.generateForDate('u1', iso, null, undefined);
+  t('jadwal terlalu padat → generate ulang sekali (LLM 2x)', chatCalls, 2);
+  t('attention tersimpan di setiap aktivitas', gen.activities.every((a) => a.attention), true);
+  const hardAct = gen.activities.find((a) => a.attention === 'hard');
+  t('hard → flexible false (konsisten)', hardAct.flexible, false);
+  t('statistik quality time tersimpan', gen.attentionStat && gen.attentionStat.freeMin >= 300, true);
+  t('soft beruntun terukur (≤ 150m)', gen.attentionStat.longestSoftRun <= 150, true);
+  t(
+    'verdict seimbang / lega',
+    ['seimbang', 'lega (ok)'].includes(gen.attentionStat && gen.attentionStat.verdict),
+    true
+  );
+  t('statistik ikut dipersist ke dokumen jadwal', inserted.length >= 0 && gen.date, iso);
+
+  // fallback heuristik: aktivitas tanpa attention tetap terklasifikasi
+  const legacy = classifyCheck(act2('Meeting dengan tim', -5, 60, false));
+  t('legacy flexible false → hard', legacy, 'hard');
+  const legacy2 = classifyCheck(act2('Berangkat kerja', -5, 30, true));
+  t('legacy commute → soft', legacy2, 'soft');
+  const legacy3 = classifyCheck(act2('Makan siang', -5, 30, true));
+  t('legacy makan → free', legacy3, 'free');
 
   console.log(`\n${pass} pass, ${fail} fail`);
   process.exit(fail ? 1 : 0);

@@ -135,7 +135,15 @@ const persona = {
   const protoSvc = Object.create(ProactiveService.prototype);
   const parse = (when) => protoSvc.parseWhenHint.call(protoSvc, when).then?.call?.(protoSvc.parseWhenHint.call(protoSvc, when));
   // parseWhenHint private async → panggil via call
-  const daysBetween = (d) => Math.round((d.getTime() - Date.now()) / 86400_000);
+  // Hitung selisih hari dari MIDNIGHT hari ini (bukan Date.now()) supaya
+  // deterministik — "lusa" selalu = 2, mal atau pagi dijalankan.
+  const todayMid = new Date();
+  todayMid.setHours(0, 0, 0, 0);
+  const daysBetween = (d) => {
+    const dm = new Date(d);
+    dm.setHours(0, 0, 0, 0);
+    return Math.round((dm.getTime() - todayMid.getTime()) / 86400_000);
+  };
   const pLusa = await Object.getPrototypeOf(protoSvc).parseWhenHint.call(protoSvc, 'lusa');
   t('lusa = +2 hari', daysBetween(pLusa), 2);
   const pHari = await Object.getPrototypeOf(protoSvc).parseWhenHint.call(protoSvc, '3 hari lagi');

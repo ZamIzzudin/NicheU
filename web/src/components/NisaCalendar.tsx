@@ -68,6 +68,7 @@ interface TimelineItem {
   endAt: string;
   status?: string;
   flexible?: boolean;
+  attention?: 'free' | 'soft' | 'hard';
   tentative?: boolean;
   recurring?: boolean;
   category?: string;
@@ -230,6 +231,7 @@ export default function NisaCalendar() {
         endAt: a.endAt,
         status: a.status,
         flexible: a.flexible,
+        attention: (a as { attention?: 'free' | 'soft' | 'hard' }).attention,
       }));
     return [...occs, ...acts].sort(
       (x, y) => new Date(x.startAt).getTime() - new Date(y.startAt).getTime()
@@ -474,6 +476,13 @@ export default function NisaCalendar() {
                           ) : null}
                           {item.recurring ? (
                             <span className="pill-tag bg-lavender-pale text-lavender-ink">rutin</span>
+                          ) : null}
+                          {item.attention === 'free' ? (
+                            <span className="pill-tag bg-sage-pale text-sage-deep" title="Lenggang — balasan cepat">lenggang</span>
+                          ) : item.attention === 'hard' ? (
+                            <span className="pill-tag bg-coral-pale text-coral" title="Fokus penuh — tidak membalas sampai selesai">fokus</span>
+                          ) : item.attention === 'soft' ? (
+                            <span className="pill-tag bg-mustard-pale text-mustard-ink" title="Sibuk ringan — balasan telat beberapa menit">telat bales</span>
                           ) : null}
                           {item.flexible === false ? (
                             <span className="pill-tag bg-mustard-pale text-mustard-ink">penting</span>

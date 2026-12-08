@@ -63,27 +63,67 @@ interface StatsData {
   }>;
 }
 
+interface AttentionStat {
+  freeMin: number;
+  softMin: number;
+  hardMin: number;
+  longestSoftRun: number;
+  dayKind: 'workday' | 'weekend' | 'holiday' | 'cuti';
+  verdict: 'seimbang' | 'terlalu padat' | 'lega (ok)';
+}
+
+interface ScheduleTodayData {
+  schedule?: { attentionStat?: AttentionStat } | null;
+}
+
 function hhmm(iso: string): string {
   return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+}
+
+function dayKindLabel(kind: AttentionStat['dayKind']): string {
+  switch (kind) {
+    case 'weekend':
+      return 'akhir pekan';
+    case 'holiday':
+      return 'hari libur';
+    case 'cuti':
+      return 'cuti';
+    default:
+      return 'hari kerja';
+  }
+}
+
+function qualityLabel(k: 'free' | 'soft' | 'hard'): string {
+  return k === 'free' ? 'Lenggang (balas cepat)' : k === 'soft' ? 'Sibuk ringan (balas telat)' : 'Fokus penuh (tidak membalas)';
+}
+
+function fmtMin(min: number): string {
+  if (min < 60) return `${min}m`;
+  const h = Math.floor(min / 60);
+  const m = min % 60;
+  return m ? `${h}j ${m}m` : `${h}j`;
 }
 
 export default function DenyutPanel() {
   const [avail, setAvail] = useState<AvailabilityData | null>(null);
   const [arc, setArc] = useState<ArcData | null>(null);
   const [stats, setStats] = useState<StatsData | null>(null);
+  const [attention, setAttention] = useState<AttentionStat | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const [avRes, arcRes, stRes] = await Promise.all([
+      const [avRes, arcRes, stRes, schedRes] = await Promise.all([
         axios.get('/api/availability').catch(() => null),
         axios.get('/api/life/arc').catch(() => null),
         axios.get('/api/stats').catch(() => null),
+        axios.get('/api/schedule/today').catch(() => null),
       ]);
       if (avRes) setAvail(avRes.data || null);
       if (arcRes) setArc(arcRes.data || null);
       if (stRes) setStats(stRes.data || null);
+      if (schedRes) setAttention((schedRes.data as ScheduleTodayData)?.schedule?.attentionStat || null);
     } catch (e) {
       console.error(e);
     } finally {
@@ -147,6 +187,63 @@ export default function DenyutPanel() {
               {avail.queued.count} menunggu
             </span>
           ) : null}
+        </div>
+      ) : null}
+
+      {/* ===== QUALITY TIME HARI INI (indikator ketersediaan dari jadwal) ===== */}
+      {attention ? (
+        <div className="card p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="text-[11px] uppercase tracking-widest text-ink-soft">
+              Quality time hari ini
+              <span className="ml-2 normal-case tracking-normal">
+                ({dayKindLabel(attention.dayKind)})
+              </span>
+            </div>
+            <span
+              className={`mini-pill ${
+                attention.verdict === 'terlalu padat'
+                  ? 'bg-coral-pale text-coral'
+                  : attention.verdict === 'lega (ok)'
+                    ? 'bg-sage-pale text-sage-deep'
+                    : 'bg-cream-deep text-ink-soft'
+              }`}
+            >
+              {attention.verdict}
+            </span>
+          </div>
+          <div className="mt-3 flex h-2.5 w-full overflow-hidden rounded-full bg-cream-deep">
+            {([
+              ['free', attention.freeMin, 'bg-sage-deep'],
+              ['soft', attention.softMin, 'bg-mustard'],
+              ['hard', attention.hardMin, 'bg-coral'],
+            ] as const).map(([k, min, color]) => {
+              const total = attention.freeMin + attention.softMin + attention.hardMin || 1;
+              if (!min) return null;
+              return (
+                <div
+                  key={k}
+                  className={color}
+                  style={{ width: `${Math.max((min / total) * 100, min ? 2 : 0)}%` }}
+                  title={`${qualityLabel(k)} — ${min} menit`}
+                />
+              );
+            })}
+          </div>
+          <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-soft">
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-sage-deep" /> Lenggang {fmtMin(attention.freeMin)}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-mustard" /> Sibuk ringan {fmtMin(attention.softMin)}
+            </span>
+            <span className="flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-full bg-coral" /> Fokus penuh {fmtMin(attention.hardMin)}
+            </span>
+            <span className="ml-auto" title="Rantai sibuk-ringan beruntun terpanjang">
+              tanpa jeda terpanjang {fmtMin(attention.longestSoftRun)}
+            </span>
+          </div>
         </div>
       ) : null}
 

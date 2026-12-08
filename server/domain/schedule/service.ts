@@ -18,6 +18,7 @@ import {
   zonedDateTime,
   getTimeZone,
 } from '../../utils/time';
+import { classifyAttention, normalizeAttention } from '../../utils/attention';
 
 export class ScheduleService {
   constructor(
@@ -122,15 +123,25 @@ Return ONLY JSON:
       "start": "HH:MM",
       "end": "HH:MM",
       "flexible": true|false,
+      "attention": "free"|"soft"|"hard",
       "note": "optional"
     }
   ]
 }
 Rules:
-- 7 to 11 activities between 06:30 and 22:30 local time.
-${isCutiDay || isHoliday ? '- HARI INI BUKAN HARI KERJA NORMAL: sesuaikan total (tidak ada kerja/commune kantor).\n' : '- SELALU sertakan aktivitas commute: "Berangkat kerja" (perjalanan ke kantor, ~30-45 menit) dan "Pulang kerja" / "Pulang dari kantor" (perjalanan pulang). Jam kerja inti kira-kira 09:00-17:00 tapi boleh bervariasi realistis (kadang mulai 08:30, kadang lembur sampai 18:00).\n'}- Kehidupan HARUS terasa kompleks seperti manusia nyata: campur kerja, commute, makan, hobi, urusan rumah, sosial (nongkrong/teman/keluarga, kadang agenda spesifik seperti les, konser, janji temu), istirahat.
+- 12 to 18 activities between 05:45 and 23:00 — GRANULAR, langkah demi langkah, BUKAN blok besar. Durasi realistis: transisi/perjalanan 20-45 menit, makan 30-60 menit, blok kerja 60-150 menit, rehat "sampai tujuan" 10-25 menit.
+- HARI KERJA — ikuti siklus transisi yang lazim step-by-step (judul boleh bervariasi):
+  Bangun → Persiapan (mandi & siap-siap) → Sarapan → Berangkat kerja (perjalanan) → Sampai di kantor (rehat sejenak) → Mulai bekerja → (kadang Meeting/client call) → Makan siang → Lanjut kerja → Persiapan pulang → Pulang kerja (perjalanan) → Sampai di rumah (rehat sejenak) → Bersih-bersih/mandi → Aktivitas malam (hobi/teman/santai) → Persiapan tidur.
+- SAMA untuk agenda keluar apa pun (nongkrong, konser, les, main dengan teman): Berangkat X (perjalanan) → agenda utamanya → Pulang (perjalanan) → Sampai di rumah (rehat sejenak) → Bersih-bersih/mandi. Jangan gabungkan "berangkat+sampai" jadi satu blok.
+- "attention" = seberapa bisa dia nge-chat SELAMA aktivitas (WAJIB diisi setiap aktivitas):
+  • "free" = lenggang — balas chat cepat & santai: bangun, sarapan/makan, sampai tujuan & rehat sejenak, rebahan, nonton, hobi ringan.
+  • "soft" = sibuk ringan — masih melirik HP tapi balasannya telat 5-20 menit: perjalanan/commute, kerja coding, gym, bersih-bersih, mandi, masak, latihan drum.
+  • "hard" = fokus penuh — TIDAK membalas sampai selesai: meeting, rapat penting, deadline, presentasi, les/kelas, konser, janji penting dengan orang lain.
+- Distribusi attention WAJIB BERAGAM (JANGAN soft semua): transisi = soft; sampai tujuan & rehat = free; makan = free; kerja = soft; meeting = hard; bersih-bersih/mandi = soft; santai/hobi = free. Maks 1-3 aktivitas "hard" per hari.
+- Total waktu "free" minimal: hari kerja ±2 jam tersebar (bangun+sarapan, sampai kantor, makan siang, sampai rumah, malam); akhir pekan/libur/cuti lebih banyak lagi. Selipkan rehat "free" 10-20 menit di antara blok "soft" panjang — JANGAN biarkan soft nyambung ber-jam-jam.
+${isCutiDay || isHoliday ? '- HARI INI BUKAN HARI KERJA NORMAL: tidak ada kerja/commute kantor; hari lebih lega dengan banyak "free".\n' : '- SELALU sertakan commute: "Berangkat kerja" dan "Pulang kerja" (perjalanan, ~30-45 menit). Jam kerja inti ~09:00-17:00 tapi boleh bervariasi realistis.\n'}- Kehidupan HARUS terasa kompleks seperti manusia nyata: campur kerja, commute, makan, hobi, urusan rumah, sosial (nongkrong/teman/keluarga, kadang agenda spesifik seperti les, konser, janji temu), istirahat.
 - Setiap hari VARIATIF: jangan template sama. Kadang hari padat meeting, kadang santai; kadang ada acara malam dengan teman, kadang cuma rebahan.
-- "flexible": true = agenda bisa digeser/dilewat (jalan-jalan, nongkrong, olahraga ringan, waktu santai); false = penting & sulit dilewat (meeting kerja, deadline, ujian/les, janji penting dengan orang lain). Roughly 30-50% flexible.
+- "flexible": true = agenda bisa digeser/dilewat (jalan-jalan, nongkrong, olahraga ringan, waktu santai); false = penting & sulit dilewat — WAJIB konsisten dengan attention "hard" (meeting/les/deadline). Roughly 30-50% flexible.
 - No overlapping times; chronological.
 - Language Indonesian for titles/descriptions.
 - Fit persona, mood, dan IDENTITAS hidupmu di bawah (bio/minat/pengalaman) — bukan jadwal generik.`;
@@ -148,32 +159,62 @@ Persona: ${persona ? JSON.stringify({
 
     let activities: Activity[] = [];
     let summary = 'Hari yang biasa-biasa saja, tetap hangat.';
+    const dayKind: 'workday' | 'weekend' | 'holiday' | 'cuti' = isCutiDay
+      ? 'cuti'
+      : isHoliday
+        ? 'holiday'
+        : this.isWeekend(date)
+          ? 'weekend'
+          : 'workday';
 
-    try {
-      const result = await this.client.chat(
-        [
-          { role: 'system', content: system },
-          { role: 'user', content: userPrompt },
-        ],
-        { temperature: 0.8, responseFormat: { type: 'json_object' } }
-      );
-      const parsed = JSON.parse(this.cleanJson(result.content));
-      summary = String(parsed.summary || summary);
-      const list = Array.isArray(parsed.activities) ? parsed.activities : [];
-      activities = list
-        .map((a: any) => this.toActivity(date, a))
-        .filter((a: Activity | null): a is Activity => Boolean(a))
-        .sort((a: Activity, b: Activity) => a.startAt.getTime() - b.startAt.getTime());
-    } catch (error) {
-      console.warn('Schedule generation failed, using fallback:', (error as Error).message);
-      activities = this.fallbackActivities(date);
+    // Generate (maks 2 percobaan): setelah assemble, hitung INDIKATOR
+    // QUALITY TIME — bila "terlalu padat" (waktu senggang cuma sedikit /
+    // sibuk ringan nyambung ber-jam-jam) → generate ulang sekali dengan
+    // nudge yang lebih tegas.
+    let stat = this.attentionStat(date, [], dayKind);
+    let nudge = '';
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const result = await this.client.chat(
+          [
+            { role: 'system', content: system },
+            { role: 'user', content: userPrompt + nudge },
+          ],
+          { temperature: 0.8, responseFormat: { type: 'json_object' } }
+        );
+        const parsed = JSON.parse(this.cleanJson(result.content));
+        summary = String(parsed.summary || summary);
+        const list = Array.isArray(parsed.activities) ? parsed.activities : [];
+        activities = list
+          .map((a: any) => this.toActivity(date, a))
+          .filter((a: Activity | null): a is Activity => Boolean(a))
+          .sort((a: Activity, b: Activity) => a.startAt.getTime() - b.startAt.getTime());
+      } catch (error) {
+        console.warn('Schedule generation failed, using fallback:', (error as Error).message);
+        activities = this.fallbackActivities(date);
+      }
+      if (!activities.length) activities = this.fallbackActivities(date);
+
+      // === Paksa agenda terkunci masuk jadwal (defensif: LLM bisa lupa) ===
+      // buang aktivitas LLM yang bentrok waktu dengan agenda fixed, lalu sisipkan.
+      activities = this.injectAgendaActivities(date, activities, confirmed);
+
+      // === INDIKATOR QUALITY TIME: menit per level perhatian ===
+      stat = this.attentionStat(date, activities, dayKind);
+      if (attempt === 0 && stat.verdict === 'terlalu padat') {
+        const minFree = dayKind === 'workday' ? 120 : 240;
+        console.warn(
+          `📅 [quality-time] jadwal ${date} (${dayKind}) terlalu padat — free ${stat.freeMin}m, soft-beruntun ${stat.longestSoftRun}m → generate ulang sekali`
+        );
+        nudge = `\n\nPERBAIKAN WAJIB: jadwal sebelumnya terlalu padat (waktu "free" hanya ${stat.freeMin} menit, blok "soft" beruntun ${stat.longestSoftRun} menit tanpa jeda). Generate ULANG dengan tetap granular, tapi: total "attention":"free" minimal ${minFree} menit yang tersebar, selipkan rehat "free" 10-20 menit di antara blok "soft" panjang, dan jangan biarkan "soft" beruntun lebih dari 3 jam.`;
+        continue;
+      }
+      break;
     }
 
-    if (!activities.length) activities = this.fallbackActivities(date);
-
-    // === Paksa agenda terkunci masuk jadwal (defensif: LLM bisa lupa) ===
-    // buang aktivitas LLM yang bentrok waktu dengan agenda fixed, lalu sisipkan.
-    activities = this.injectAgendaActivities(date, activities, confirmed);
+    console.log(
+      `📅 [quality-time] ${date} (${dayKind}): free ${stat.freeMin}m · soft ${stat.softMin}m · hard ${stat.hardMin}m · soft-beruntun ${stat.longestSoftRun}m → ${stat.verdict}`
+    );
 
     const schedule: DailySchedule = {
       userId,
@@ -182,6 +223,7 @@ Persona: ${persona ? JSON.stringify({
       generatedAt: new Date(),
       summary,
       moodLabel,
+      attentionStat: stat,
     };
 
     await this.db.schedules.updateOne(
@@ -354,11 +396,11 @@ Persona: ${persona ? JSON.stringify({
       });
     }
 
-    // Pamit sebelum agenda PENTING dimulai — "aku les dulu ya sayangg",
-    // dikirim 3-8 menit sebelum mulai. Hanya aktivitas [penting] yang
-    // cukup panjang (>=30 menit) supaya tidak berisik.
+    // Ack/pamit sebelum agenda PENTING (attention hard) dimulai — "aku
+    // meeting dulu ya sayangg", dikirim 3-8 menit sebelum mulai. Hanya
+    // aktivitas fokus penuh yang cukup panjang (>=30 menit) supaya tidak berisik.
     const fixed = schedule.activities
-      .filter((a) => a.flexible === false)
+      .filter((a) => classifyAttention(a) === 'hard')
       .filter(
         (a) => new Date(a.endAt).getTime() - new Date(a.startAt).getTime() >= 30 * 60_000
       )
@@ -385,15 +427,15 @@ Persona: ${persona ? JSON.stringify({
       });
     }
 
-    // Pamit sebelum agenda SANTAI yang cukup lama (nongkrong, kumpul teman,
-    // meeting panjang) — supaya dia tidak "hilang diam-diam": user tahu
-    // balesannya bakal lambat. Dikecualikan commute (sudah ada kabar
-    // berangkat/sampai) dan aktivitas pendek supaya tidak berisik.
+    // Kabar sebelum blok SANTAI/sibuk-ringan yang cukup lama (kerja panjang,
+    // gym, nongkrong) — supaya dia tidak "hilang diam-diam": user tahu
+    // balesannya bakal telat tapi obrolan tetap jalan. Dikecualikan commute
+    // (sudah ada kabar berangkat/sampai) dan aktivitas pendek agar tidak berisik.
     const commuteIds = new Set([leave?.id, home?.id].filter(Boolean) as string[]);
     const NOTABLE =
       /meeting|rapat|kerja|olahraga|gym|makan|nonton|call|nongkrong|keluar|belanja|les|konser|liburan|cuti|pulang|kampung|band|drum|cafe|teman/;
     const soft = schedule.activities
-      .filter((a) => a.flexible !== false)
+      .filter((a) => classifyAttention(a) === 'soft')
       .filter((a) => !commuteIds.has(a.id))
       .filter(
         (a) => new Date(a.endAt).getTime() - new Date(a.startAt).getTime() >= 45 * 60_000
@@ -413,9 +455,7 @@ Persona: ${persona ? JSON.stringify({
           activityTitle: activity.title,
           textHint: `Mau ${activity.title} (jam ${formatTimeInTz(
             new Date(activity.startAt)
-          )}-${formatTimeInTz(new Date(activity.endAt))}) — kabari user SEBELUM mulai: pamit santai & hangat, bilang selama itu balesnya bakal lambat, kira-kira selesai jam ${formatTimeInTz(
-            new Date(activity.endAt)
-          )} baru aktif lagi. Bukan laporan formal — seperti orang yang memang mengetik duluan sebelum sibuk.`,
+          )}-${formatTimeInTz(new Date(activity.endAt))}) — kabari user SEBELUM mulai: pamit santai & hangat, bilang selama itu balesan kamu bakal LAMBAT karena fokus (dia masih bisa chat, tapi kamu telat bales — bukan hilang). Bukan laporan formal — seperti orang yang memang mengetik duluan sebelum sibuk.`,
         },
         status: 'pending',
         createdAt: new Date(),
@@ -498,6 +538,9 @@ Persona: ${persona ? JSON.stringify({
       status: 'planned',
       note: a.recurring ? 'agenda rutin — komitmen tetap' : 'agenda terjadwal — komitmen tetap',
       flexible: false,
+      // Agenda fixed: sosial/liburan/perjalanan jauh → sibuk ringan (masih
+      // sempat lirik HP); les/konser/kerja/lembur → fokus penuh; cuti → lega.
+      attention: agendaAttention(a.category),
       notifiedStart: false,
       notifiedEnd: false,
     }));
@@ -529,30 +572,137 @@ Persona: ${persona ? JSON.stringify({
       endAt,
       status: 'planned',
       note: raw.note ? String(raw.note) : undefined,
-      flexible: typeof raw.flexible === 'boolean' ? raw.flexible : undefined,
+      flexible:
+        typeof raw.flexible === 'boolean'
+          ? raw.flexible
+          : normalizeAttention(raw.attention) === 'hard'
+            ? false
+            : undefined,
+      attention: normalizeAttention(raw.attention),
       notifiedStart: false,
       notifiedEnd: false,
     };
   }
 
   private fallbackActivities(date: string): Activity[] {
-    const slots = [
-      ['07:30', '08:00', 'Bangun & sarapan'],
-      ['09:00', '11:00', 'Kerja / urusan online'],
-      ['12:00', '13:00', 'Makan siang'],
-      ['13:30', '15:30', 'Lanjut aktivitas harian'],
-      ['16:00', '17:00', 'Olahraga ringan / jalan'],
-      ['18:30', '19:30', 'Makan malam'],
-      ['20:00', '21:00', 'Waktu santai / chat'],
-      ['21:30', '22:00', 'Persiapan tidur'],
+    // Fallback diberi siklus step-by-step + attention eksplisit — supaya
+    // ketersediaan tetap berlaku bermakna walau LLM gagal.
+    const slots: Array<[string, string, string, 'free' | 'soft' | 'hard', boolean?]> = [
+      ['06:45', '07:15', 'Bangun & bersiap', 'soft', true],
+      ['07:15', '07:45', 'Sarapan santai', 'free', true],
+      ['08:00', '08:40', 'Berangkat kerja (perjalanan)', 'soft', true],
+      ['08:45', '09:00', 'Sampai di kantor — rehat sejenak', 'free', true],
+      ['09:00', '11:30', 'Kerja fokus (coding)', 'soft', false],
+      ['12:00', '13:00', 'Makan siang', 'free', true],
+      ['13:30', '16:00', 'Lanjut kerja', 'soft', false],
+      ['16:15', '16:45', 'Rehat sore / kopi', 'free', true],
+      ['17:10', '18:00', 'Pulang kerja (perjalanan)', 'soft', true],
+      ['18:05', '18:25', 'Sampai di rumah — rehat sejenak', 'free', true],
+      ['18:25', '19:00', 'Bersih-bersih & mandi', 'soft', true],
+      ['19:00', '19:45', 'Makan malam', 'free', true],
+      ['20:00', '22:00', 'Waktu santai / chat / hobi', 'free', true],
+      ['22:15', '22:45', 'Persiapan tidur', 'soft', true],
     ];
-    return slots.map(([start, end, title]) => ({
+    return slots.map(([start, end, title, attention, flexible]) => ({
       id: randomId('act'),
       title,
       startAt: zonedDateTime(date, start),
       endAt: zonedDateTime(date, end),
       status: 'planned' as const,
+      attention,
+      ...(flexible !== undefined ? { flexible } : {}),
     }));
+  }
+
+  private isWeekend(date: string): boolean {
+    const d = new Date(`${date}T12:00:00`);
+    return d.getDay() === 0 || d.getDay() === 6;
+  }
+
+  /**
+   * INDIKATOR QUALITY TIME — berapa lama Nisa "ada untuk user" hari ini.
+   * Menit per level perhatian (jendela 06:00-23:00):
+   *   free  = waktu benar-benar senggang (balas instan, obrolan penuh)
+   *   soft  = sibuk ringan (obrolan jalan, balesan telat)
+   *   hard  = tidak tersedia sama sekali
+   * plus panjang rantai soft beruntun (jeda antar ≤ 15 mnt) — rantai panjang
+   * berarti "seharian sibuk ringan tanpa napas". Verdict dipakai untuk
+   * retry generate & ditampilkan di dashboard.
+   */
+  private attentionStat(
+    date: string,
+    activities: Activity[],
+    dayKind: 'workday' | 'weekend' | 'holiday' | 'cuti'
+  ): NonNullable<DailySchedule['attentionStat']> {
+    const dayStart = zonedDateTime(date, '06:00').getTime();
+    const dayEnd = zonedDateTime(date, '23:00').getTime();
+
+    let freeMin = 0;
+    let softMin = 0;
+    let hardMin = 0;
+    const covered: Array<[number, number]> = [];
+    const sorted = [...activities].sort(
+      (a, b) => new Date(a.startAt).getTime() - new Date(b.startAt).getTime()
+    );
+    for (const a of sorted) {
+      const st = Math.max(new Date(a.startAt).getTime(), dayStart);
+      const en = Math.min(new Date(a.endAt).getTime(), dayEnd);
+      if (en <= st) continue;
+      const mins = Math.round((en - st) / 60000);
+      const att = classifyAttention(a);
+      if (att === 'hard') hardMin += mins;
+      else if (att === 'soft') softMin += mins;
+      else freeMin += mins;
+      covered.push([st, en]);
+    }
+
+    // Celah antar aktivitas = free (dia benar-benar nggak ngapa-ngapain)
+    covered.sort((a, b) => a[0] - b[0]);
+    const merged: Array<[number, number]> = [];
+    for (const [st, en] of covered) {
+      if (merged.length && st <= merged[merged.length - 1][1]) {
+        merged[merged.length - 1][1] = Math.max(merged[merged.length - 1][1], en);
+      } else merged.push([st, en]);
+    }
+    let cursor = dayStart;
+    for (const [st, en] of merged) {
+      if (st > cursor) freeMin += Math.round((st - cursor) / 60000);
+      cursor = Math.max(cursor, en);
+    }
+    if (cursor < dayEnd) freeMin += Math.round((dayEnd - cursor) / 60000);
+
+    // Rantai soft beruntun (jeda antar-aktivitas ≤ 15 menit dianggap nyambung;
+    // rehat free/hard yang lebih dari 10 menit memutus rantai)
+    let longestSoftRun = 0;
+    {
+      let run = 0;
+      let prevEnd: number | null = null;
+      for (const a of sorted) {
+        const st = Math.max(new Date(a.startAt).getTime(), dayStart);
+        const en = Math.min(new Date(a.endAt).getTime(), dayEnd);
+        if (en <= st) continue;
+        const att = classifyAttention(a);
+        const mins = Math.round((en - st) / 60000);
+        if (att === 'soft') {
+          if (prevEnd === null || st - prevEnd <= 15 * 60000) run += mins;
+          else run = mins;
+          longestSoftRun = Math.max(longestSoftRun, run);
+        } else if (mins > 10) {
+          run = 0;
+        }
+        prevEnd = en;
+      }
+    }
+
+    const minFree = dayKind === 'workday' ? 120 : 240;
+    const verdict: 'seimbang' | 'terlalu padat' | 'lega (ok)' =
+      freeMin < minFree || longestSoftRun > 300
+        ? 'terlalu padat'
+        : freeMin > minFree * 3
+          ? 'lega (ok)'
+          : 'seimbang';
+
+    return { freeMin, softMin, hardMin, longestSoftRun, dayKind, verdict };
   }
 
   private cleanJson(text: string): string {
@@ -565,6 +715,22 @@ Persona: ${persona ? JSON.stringify({
 }
 
 // ================= helpers =================
+
+/** Attention untuk agenda fixed (kategori user) — komitmen nyata, tapi
+ *  tingkat fokusnya berbeda: nongkrong masih sempat lirik HP, les tidak. */
+function agendaAttention(category: string): 'free' | 'soft' | 'hard' {
+  switch (category) {
+    case 'sosial':
+    case 'liburan':
+    case 'pulang_kampung':
+    case 'lembur':
+      return 'soft';
+    case 'cuti':
+      return 'free';
+    default: // les, konser, kerja, lainnya
+      return 'hard';
+  }
+}
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');

@@ -379,11 +379,18 @@ export class WhatsAppBot {
    * dan user masih berinteraksi. Varian pendek bergaya Nisa; janji
    * "nanti kubalas" akan ditepati lewat antrean (afterFarewell).
    */
-  private softFarewell(): string {
+  /**
+   * ACK agenda sungguhan (busy_hard) — 5 menit pertama dia masih sempat
+   * melirik HP. WAJIB menyebut AGENDANYA supaya pamitnya jelas kenapa
+   * ("lagi meeting nih, abis ini aku bales") — bukan pamit kosong.
+   * "Nanti aku bales" ditepati lewat antrean (afterFarewell).
+   */
+  private busyAck(what?: string): string {
+    const w = what ? what.toLowerCase() : 'ada acara';
     const variants = [
-      'udah dulu ya sayangg\n\nnanti aku kabarin kalau udah selesai\n\nbabayyy',
-      'udah duluan ya\n\nabis ini aku fokus dulu\n\nselesai nanti aku chat kamu lagi\n\nbabayyy',
-      'aku pamit dulu yaa\n\nnanti kalau udah kelar aku kabarin\n\nbabayyy',
+      `aku lagi ${w} nih\n\nbentar ya sayangg, abis ini aku bales ya\n\nlovee`,
+      `lagi ${w} sekarang\n\nkepoin dulu yaa, udah selesai nanti aku chat kamu lagi\n\nmuachh`,
+      `aku ${w} dulu yaa sayangg\n\nudah kelar nanti aku kabarin\n\nmwahh`,
     ];
     return variants[Math.floor(Math.random() * variants.length)];
   }
@@ -1414,9 +1421,12 @@ export class WhatsAppBot {
     );
 
     // ---- KEHIDUPAN NYATA: Nisa bukan API yang selalu membalas instan. ----
-    // Sedang agenda penting (les/meeting/konser) → TIDAK membalas sampai
-    // selesai; agenda santai → jendela perhatian 5 menit (masih melirik HP,
-    // balas distraksi), lalu pamit & masuk antrean; jam tidur → besok pagi.
+    // Lenggang (free) → balas SEKARANG, obrolan penuh. Sibuk ringan (soft) →
+    // obrolan TETAP mengalir seperti biasa, hanya balasannya datang dengan
+    // jeda acak (antrean beberapa menit — BUKAN menunggu selesai, tanpa
+    // pamit). Agenda sungguhan (hard: meeting/les/konser) → 5 menit pertama
+    // masih sempat ack yang menyebut agendanya, lalu benar-benar fokus
+    // sampai selesai. Jam tidur → dibalas begitu bangun.
     // (skipAvailability: fire antrean — gating sudah dilakukan processDue)
     let softNote: string | undefined;
     if (this.availabilityService && !opts.skipAvailability) {
@@ -1424,18 +1434,15 @@ export class WhatsAppBot {
         .checkNow(userId, schedule)
         .catch(() => null);
       if (avail && avail.status !== 'free') {
-        if (avail.status === 'busy_soft') {
+        if (avail.status === 'busy_hard') {
+          // 5 menit pertama masih sempat lirik HP → ack sekali per aktivitas
           const win = await this.availabilityService
-            .softWindow(userId, avail)
+            .busyAckWindow(userId, avail)
             .catch(() => null);
           if (win?.phase === 'open') {
-            // masih dalam jendela 5 menit → balas SEKARANG (rasa distraksi)
-            softNote = win.context;
-          } else if (win?.phase === 'closing') {
-            // jendela hampir tutup & masih interaksi → pamit dulu, lalu antre
             await this.availabilityService.markFarewell(userId).catch(() => null);
-            const farewell = this.softFarewell();
-            await this.sendTextBubbles(from, farewell).catch(() => null);
+            const ack = this.busyAck(avail.activity?.title);
+            await this.sendTextBubbles(from, ack).catch(() => null);
             try {
               const day = await this.conversationService.getDayContext(userId);
               const chatOnly = (day.messages || []).filter(
@@ -1443,7 +1450,7 @@ export class WhatsAppBot {
               );
               await this.conversationService.saveHistory(userId, [
                 ...chatOnly,
-                { role: 'assistant', content: farewell },
+                { role: 'assistant', content: ack },
               ]);
             } catch {
               /* histori opsional */
@@ -1452,23 +1459,33 @@ export class WhatsAppBot {
               afterFarewell: true,
             });
             console.log(
-              `🕒 Nisa pamit penutup jendela (${avail.activity?.title || 'aktivitas'}) — pesan diantrekan sampai selesai.`
+              `🕒 Nisa ack agenda (${avail.activity?.title || 'aktivitas'}) — pesan diantrekan sampai selesai.`
             );
             return;
-          } else {
-            await this.availabilityService.queueReply(userId, avail, text);
-            console.log(`🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan.`);
-            return;
           }
-        } else {
-          await this.availabilityService.queueReply(userId, avail, text);
-          console.log(
-            `🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan (${avail.status === 'busy_hard' ? 'dibalas setelah selesai' : 'dibalas belakangan'}).`
-          );
-          return;
         }
+        // busy_soft: jeda menit-menit, TANPA pamit & tanpa nunggu selesai.
+        // busy_hard tanpa ack · asleep: dibalas setelah selesai / saat bangun.
+        await this.availabilityService.queueReply(userId, avail, text);
+        console.log(
+          `🕒 Nisa ${avail.status} — ${avail.reason}. Pesan diantrekan (${
+            avail.status === 'busy_hard'
+              ? 'dibalas setelah selesai'
+              : avail.status === 'asleep'
+                ? 'dibalas saat bangun'
+                : 'dibalas dengan jeda beberapa menit'
+          }).`
+        );
+        return;
+      }
+      // Lenggang tapi sedang ada aktivitas → balas SEKARANG + konteks santai
+      if (avail?.activity) {
+        softNote =
+          `[KONTEKS KEHIDUPAN — kamu sedang ${avail.activity.title} tapi SENGGAANG: kamu benar-benar ada untuk dia sekarang — obrolan mengalir penuh & hangat. ` +
+          `Tetap natural, sesekali boleh nyambung ke aktivitasmu. JANGAN sebut aturan waktu/jam.]`;
       }
     }
+
 
     // Skip realtime memory extract for pure reminder intents (avoid polluting long-term memory)
     const isReminderIntent =

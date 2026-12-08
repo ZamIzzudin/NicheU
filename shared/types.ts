@@ -466,6 +466,14 @@ export interface Activity {
    *  false = penting & sulit dilewat (meeting kerja, ujian les). Dipakai
    *  untuk menjawab "kamu kosong nggak malam ini?" secara realistis. */
   flexible?: boolean;
+  /** Seberapa bisa dia nge-chat SELAMA aktivitas (menentukan gaya membalas):
+   * - 'free' = lenggang — balas cepat & santai (makan, sampai tujuan & rehat, rebahan)
+   * - 'soft' = sibuk ringan — balas TELAT beberapa menit, sambil bilang lagi apa
+   *   (commute, kerja fokus, bersih-bersih, mandi, gym, latihan)
+   * - 'hard' = fokus penuh — tidak membalas sampai selesai + pamit penutup
+   *   (meeting, les, konser, deadline, janji penting)
+   * Aktivitas lama tanpa field ini diklasifikasi ulang dari flexible/judul. */
+  attention?: 'free' | 'soft' | 'hard';
   notifiedStart?: boolean;
   notifiedEnd?: boolean;
 }
@@ -478,6 +486,16 @@ export interface DailySchedule {
   generatedAt: Date;
   summary?: string;
   moodLabel?: MoodLabel;
+  /** Indikator quality time — menit per level perhatian (jam 06:00–23:00).
+   *  freeMin = waktu dia BENAR-BENAR ada untuk user (lenggang). */
+  attentionStat?: {
+    freeMin: number;
+    softMin: number;
+    hardMin: number;
+    longestSoftRun: number;
+    dayKind: 'workday' | 'weekend' | 'holiday' | 'cuti';
+    verdict: 'seimbang' | 'terlalu padat' | 'lega (ok)';
+  };
 }
 
 export type MoodLabel =
