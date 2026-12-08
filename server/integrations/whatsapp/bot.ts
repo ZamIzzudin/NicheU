@@ -1541,6 +1541,16 @@ export class WhatsAppBot {
             await this.availabilityService.queueReply(userId, avail, text, {
               afterFarewell: true,
             });
+            // Ack ikut masuk rekap (tindakan Nisa: "aku udah bilang lagi les")
+            // — teks user akan digabung lagi saat antrean dibalas; instruksi
+            // rekap membuang duplikat, jadi aman.
+            this.conversationService
+              .updateRecap(userId, {
+                userText: text,
+                assistantReply: ack,
+                clockLabel: formatTimeInTz(new Date(), env.timezone),
+              })
+              .catch(() => null);
             const viaGen = !usedTemplate;
             console.log(
               `🕒 Nisa ack agenda (${avail.activity?.title || 'aktivitas'})${viaGen ? ' [generated]' : ' [template]'} — pesan diantrekan sampai selesai.`
@@ -1730,7 +1740,28 @@ export class WhatsAppBot {
       }
     }
 
-    for (const m of nonSystemHistory) {
+    // ---- REKAP BERJALAN sebagai ingatan utama hari ini ----
+    // Daripada mem-bawa SELURUH riwayat bubble (mahal & melebar), agent
+    // dibekali: (1) rekap padat dua-arah yang terus diperbarui tiap giliran
+    // + ringkasan, (2) jendela ±14 bubble terakhir verbatim utk nada &
+    // keberlanjutan obrolan. Bubble mentah tetap tersimpan di histori utk
+    // retrospektif memori jangka panjang (sleep consolidate).
+    const RECENT_BUBBLE_WINDOW = 14;
+    const hasRecap = Boolean(day.recap && day.recap.trim());
+    if (hasRecap) {
+      turnHistory.push({
+        role: 'system',
+        content:
+          `[REKAP HARI INI — benang merah percakapan kalian dari pagi (dua arah: kamu & dia). ` +
+          `Ini INGATANmu hari ini: jangan tanya ulang apa yang sudah ada di rekap, nyambungkan balasanmu ke peristiwa di dalamnya secara natural]:\n${day.recap}`,
+      });
+    } else if (day.daySummary) {
+      turnHistory.push({
+        role: 'system',
+        content: `Ringkasan percakapan lebih awal hari ini:\n${day.daySummary}`,
+      });
+    }
+    for (const m of nonSystemHistory.slice(-RECENT_BUBBLE_WINDOW)) {
       turnHistory.push(m as Message);
     }
     // Perilaku kanal WhatsApp: react emoji, memilih diam, dan kesadaran
@@ -1920,6 +1951,17 @@ export class WhatsAppBot {
     ];
     if (reply) toSave.push({ role: 'assistant', content: reply });
     await this.conversationService.saveHistory(userId, toSave, day.daySummary);
+
+    // REKAP BERJALAN: esensi giliran ini (kedua sisi) digabung ke rekap hari
+    // ini — async & non-blocking, kegagalan tidak mengganggu balasan.
+    this.conversationService
+      .updateRecap(userId, {
+        userText: text,
+        assistantReply: reply || '',
+        clockLabel: formatTimeInTz(new Date(), env.timezone),
+      })
+      .catch(() => null);
+
     await this.proactiveService.enqueueIdleNudge(userId);
     console.log(
       `✓ Response sent (${reply ? this.splitIntoBubbles(reply).length : 0} bubbles${

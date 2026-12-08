@@ -15,6 +15,9 @@ type StoredMessage = ConversationState['messages'][number];
  */
 export class ConversationService {
   private consolidating = new Set<string>();
+  /** Antrean update rekap per-user — serial supaya update tidak saling
+   *  menimpa (race last-write-wins bisa kehilangan fakta giliran). */
+  private recapChains = new Map<string, Promise<void>>();
 
   constructor(
     private db: Database,
@@ -88,6 +91,7 @@ export class ConversationService {
     messages: Message[];
     daySummary?: string;
     previousDaySummary?: string;
+    recap?: string;
     conversationDate: string;
   }> {
     const state = await this.ensureCurrentDay(userId);
@@ -95,6 +99,7 @@ export class ConversationService {
       messages: (state.messages as Message[]) || [],
       daySummary: state.summary,
       previousDaySummary: state.previousDaySummary,
+      recap: state.recap,
       conversationDate: state.conversationDate || this.todayDate(),
     };
   }
@@ -150,6 +155,93 @@ export class ConversationService {
   }
 
   /**
+   * REKAP BERJALAN: gabungkan esensi giliran baru (user + Nisa) ke rekap
+   * hari ini. Dipanggil SETELAH balasan terkirim — non-blocking utk user,
+   * diserialisasi per-user supaya giliran beruntun tidak saling menimpa.
+   * Gagal LLM → rekap lama dipertahankan (silent).
+   */
+  async updateRecap(
+    userId: string,
+    turn: { userText: string; assistantReply: string; clockLabel: string }
+  ): Promise<void> {
+    const prev = this.recapChains.get(userId) || Promise.resolve();
+    const next = prev.catch(() => {}).then(() => this.doUpdateRecap(userId, turn));
+    this.recapChains.set(userId, next);
+    try {
+      await next;
+    } finally {
+      if (this.recapChains.get(userId) === next) this.recapChains.delete(userId);
+    }
+  }
+
+  private async doUpdateRecap(
+    userId: string,
+    turn: { userText: string; assistantReply: string; clockLabel: string }
+  ): Promise<void> {
+    try {
+      const state = await this.ensureCurrentDay(userId);
+      const existingRecap = (state.recap || '').trim();
+
+      const userPart = String(turn.userText || '').trim().slice(0, 3000);
+      const replyPart = String(turn.assistantReply || '').trim().slice(0, 2000);
+      if (!userPart && !replyPart) return;
+
+      const turnLog =
+        `[${turn.clockLabel}] ${userPart ? `Dia: ${userPart}` : '(Dia tidak bicara)'}` +
+        (replyPart ? `\n[${turn.clockLabel}] Kamu (Nisa): ${replyPart}` : '\n(Kamu tidak membalas giliran ini — diam/react saja)');
+
+      const system =
+        'Kamu kurator REKAP percakapan WhatsApp seharian. REKAP = catatan fakta penting DUA ARAH ' +
+        '(peristiwa, pergerakan, kegiatan, mood kuat, janji, topik yang masih terbuka) dalam urutan waktu, super ringkas.\n' +
+        'TUGAS: gabungkan giliran baru ke rekap lama menjadi rekap terbaru.\n' +
+        'ATURAN:\n' +
+        '1. Pertahankan fakta lama yang masih relevan; buang yang basi/sudah beres/terulang.\n' +
+        '2. Tambahkan fakta BARU dari KEDUA sisi — apa yang Dia lakukan/bilang, dan apa yang Kamu (Nisa) lakukan/bilang.\n' +
+        '3. Satu baris pendek per fakta, jam kasar bila ada, kronologis (terbaru di bawah).\n' +
+        '4. Maks ±25 baris / 1200 karakter. Kalau kepanjangan, padatkan fakta lama (gabungkan yang sejenis).\n' +
+        '5. JANGAN mengarang fakta yang tidak ada. Jangan menyertakan basa-basi.\n' +
+        '6. Tulis dari sudut pandang netral-penekun (bukan dialog).\n' +
+        'Balas HANYA isi rekap terbaru — tanpa judul, tanpa kutip, tanpa penjelasan.';
+
+      const result = (await Promise.race([
+        this.client.chat(
+          [
+            { role: 'system', content: system },
+            {
+              role: 'user',
+              content:
+                `${existingRecap ? `REKAP SEKARANG:\n${existingRecap}\n\n` : '(belum ada rekap — giliran ini yang pertama hari ini)\n\n'}` +
+                `GILIRAN BARU:\n${turnLog}`,
+            },
+          ],
+          { temperature: 0.2 }
+        ),
+        new Promise<never>((_, rej) =>
+          setTimeout(() => rej(new Error('recap update timeout')), 30_000)
+        ),
+      ])) as { content?: string };
+
+      let recap = (result?.content || '').trim();
+      recap = recap
+        .replace(/^["'`#\-*\s]+/, '')
+        .replace(/\n{3,}/g, '\n\n')
+        .trim();
+      if (!recap || recap.length < 5) return; // jangan timpa rekap sehat dengan kosong
+      if (recap.length > 1600) recap = recap.slice(0, 1600);
+
+      const now = new Date();
+      await this.db.conversations.updateOne(
+        { userId },
+        { $set: { recap, recapUpdatedAt: now, updatedAt: now } },
+        { upsert: true }
+      );
+      console.log(`🧾 [recap] diperbarui (${recap.length} chars) — ${turn.clockLabel}`);
+    } catch {
+      // rekap lama dipertahankan — koneksi/gateway bisa goyah sesaat
+    }
+  }
+
+  /**
    * Nightly / day-roll sleep:
    * 1) mine durable memories from today's transcript
    * 2) write short previousDaySummary
@@ -195,7 +287,8 @@ export class ConversationService {
           userId,
           day,
           chat,
-          state?.summary
+          state?.summary,
+          state?.recap
         );
         storedCount = result.stored.length;
         dayRecap = result.daySummary || '';
@@ -239,6 +332,8 @@ export class ConversationService {
         conversationDate: nextDate,
         messages: [],
         summary: undefined,
+        recap: undefined, // hari baru — rekap mulai dari giliran pertama
+        recapUpdatedAt: undefined,
         previousDaySummary: dayRecap || state?.previousDaySummary,
         lastConsolidatedDate: day,
         updatedAt: new Date(),

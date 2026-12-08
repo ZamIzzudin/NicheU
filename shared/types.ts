@@ -578,6 +578,16 @@ export interface ConversationState {
   }>;
   /** Rolling/soft summary within the same day if transcript got long. */
   summary?: string;
+  /**
+   * REKAP BERJALAN hari ini — catatan fakta padat DUA ARAH (peristiwa user
+   * & Nisa: kegiatan, pergerakan, mood kuat, janji, topik terbuka) yang
+   * terus digabung tiap giliran. Ini konteks UTAMA yang dibawa agent
+   * (pengganti mem-bawa seluruh riwayat bubble); bubble mentah tetap
+   * disimpan untuk retrospektif memori jangka panjang.
+   */
+  recap?: string;
+  /** Terakhir kali rekap diperbarui. */
+  recapUpdatedAt?: Date;
   /** After nightly sleep: short carry-over from previous day (not full chat). */
   previousDaySummary?: string;
   lastConsolidatedDate?: string;

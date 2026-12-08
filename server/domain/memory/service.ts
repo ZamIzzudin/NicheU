@@ -53,7 +53,8 @@ export class MemoryService {
     userId: string,
     date: string,
     messages: Array<{ role: string; content: string | unknown }>,
-    existingDaySummary?: string
+    existingDaySummary?: string,
+    rollingRecap?: string
   ): Promise<{ stored: Memory[]; daySummary: string }> {
     const transcript = messages
       .filter((m) => m.role === 'user' || m.role === 'assistant')
@@ -110,6 +111,10 @@ Rules:
             role: 'user',
             content: `Date: ${date}\nUserId: ${userId}\n${
               existingDaySummary ? `Rolling day summary so far:\n${existingDaySummary}\n\n` : ''
+            }${
+              rollingRecap
+                ? `REKAP berjalan hari ini (fakta dua arah yang sudah terdistilasi — gunakan sebagai bahan utama):\n${rollingRecap}\n\n`
+                : ''
             }Transcript:\n${transcript}`,
           },
         ],

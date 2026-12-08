@@ -17,6 +17,7 @@ import { AgendaService } from './domain/agenda/service';
 import { TopicService } from './domain/topics/service';
 import { DramaService } from './domain/drama/service';
 import { AvailabilityService } from './domain/availability/service';
+import { formatTimeInTz } from './utils/time';
 import { WeatherService } from './domain/weather/service';
 import { WhatsAppBot } from './integrations/whatsapp/bot';
 import { JobScheduler } from './jobs/scheduler';
@@ -128,6 +129,16 @@ async function main() {
     if (!whatsappBot || !whatsappBot.isConnected()) return;
     await whatsappBot.sendToUser(userId, text);
     console.log(`📤 Outbound -> ${userId}: ${text.slice(0, 80)}...`);
+    // Semua pesan yang Nisa kirim SENDIRI (proaktif, follow-up topik,
+    // reminder, hasil bot background) ikut masuk rekap berjalan — ingatan
+    // hari ini jadi DUA ARAH: giliran user & inisiatif Nisa.
+    conversationService
+      .updateRecap(userId, {
+        userText: '',
+        assistantReply: text,
+        clockLabel: formatTimeInTz(new Date(), env.timezone),
+      })
+      .catch(() => null);
   };
 
   botService.setNotify(async (userId, text) => {
