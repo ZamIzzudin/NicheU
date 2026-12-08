@@ -1,4 +1,4 @@
-import { DailyMood, PersonaProfile, ProactiveMessage } from '../../../shared/types';
+import { CycleContext, DailyMood, PersonaProfile, ProactiveMessage } from '../../../shared/types';
 import { Client } from '../../core/client';
 import { Database } from '../../db/mongo';
 import { env } from '../../config/env';
@@ -28,7 +28,12 @@ export class ProactiveService {
     private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> },
     private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void>; openLoopContext?: (userId: string) => Promise<string>; friendContext?: (userId: string, persona: PersonaProfile | null) => Promise<string> },
     private availabilityService?: { checkNow: (userId: string) => Promise<{ status: string; reason: string; freeAt?: Date; activity?: { title: string; endsAt: Date } }> },
-    private weatherService?: { context: () => Promise<string> }
+    private weatherService?: { context: () => Promise<string> },
+    private cycleService?: {
+      getContext: (userId: string) => Promise<CycleContext>;
+      formatContext: (ctx: CycleContext) => string;
+      dayOneInstruction: () => string;
+    }
   ) {}
 
   async init(): Promise<void> {
@@ -56,6 +61,39 @@ export class ProactiveService {
       status: 'pending',
       createdAt: new Date(),
     } as any);
+  }
+
+  /**
+   * Kabar kondisi hari pertama mens — sekali per siklus (dedup topicKey).
+   * Gaya pesannya bebas (samar/langsung) — diatur compose lewat
+   * dayOneInstruction. Pengiriman otomatis menunggu jam bangun
+   * (processDue menahan saat quiet hours).
+   */
+  async enqueueCycleNotice(
+    userId: string,
+    ctx: { lastPeriodStart: string }
+  ): Promise<boolean> {
+    const key = `cycle_day_one:${ctx.lastPeriodStart}`;
+    const existing = await this.db.proactive.findOne({
+      userId,
+      type: 'cycle_notice',
+      'payload.topicKey': key,
+      status: { $in: ['pending', 'sending', 'sent'] },
+    });
+    if (existing) return false;
+
+    await this.db.proactive.insertOne({
+      userId,
+      type: 'cycle_notice',
+      dueAt: new Date(Date.now() + 2 * 60000 + Math.floor(Math.random() * 8 * 60000)),
+      payload: {
+        topicKey: key,
+        textHint: 'Kondisi tubuh hari pertama — samar (keluhan fisik) atau langsung, terserah gayamu.',
+      },
+      status: 'pending',
+      createdAt: new Date(),
+    } as any);
+    return true;
   }
 
   /** Call when user is actively chatting — pause proactive flood. */
@@ -425,6 +463,21 @@ export class ProactiveService {
 
     const clock = buildClockContext();
 
+    // ===== Kondisi tubuh: siklus bulanan — mewarnai nada pesan =====
+    let cycleContext = '';
+    if (this.cycleService && msg.type !== 'cycle_notice') {
+      try {
+        const cyc = await this.cycleService.getContext(userId);
+        cycleContext = this.cycleService.formatContext(cyc);
+      } catch { /* optional */ }
+    }
+    if (this.cycleService && msg.type === 'cycle_notice') {
+      try {
+        const cyc = await this.cycleService.getContext(userId);
+        cycleContext = `${this.cycleService.formatContext(cyc)}\n\n${this.cycleService.dayOneInstruction()}`;
+      } catch { /* optional */ }
+    }
+
     // Topik segar hasil jelajah latar (dipakai kalau pas — bahan obrolan hidup)
     let topicContext = '';
     let freshTopicId: string | undefined;
@@ -598,6 +651,8 @@ ${stateContext}
 ` : ''}${moodContext ? `Mood:
 ${moodContext}
 ` : ''}
+${cycleContext ? `${cycleContext}
+` : ''}
 Jadwal hari ini:
 ${scheduleContext}${conversationContext ? `\n\nKonteks percakapan:\n${conversationContext}\n` : ''}
 ${memoryContext ? `\nMemori penting:\n${memoryContext}\n` : ''}
@@ -637,6 +692,8 @@ ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProact
     const spicy = ['kesal', 'semangat', 'ceria'].includes(label);
 
     switch (msg.type) {
+      case 'cycle_notice':
+        return 'perutku sakit banget dari kemarin nih 😢\n\npengen dibelingin deh';
       case 'morning_greeting':
         if (soft) return 'pagi sayanggg\n\naku bangunya agak pelan hari ini\n\nkamu udah bangun blm';
         if (spicy) return 'pagi sayanggg\n\naku udah mulai hari\n\nkamu gimanaa';

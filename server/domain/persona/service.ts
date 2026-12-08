@@ -191,6 +191,7 @@ Language can be Indonesian. If missing fields, invent gentle defaults for a warm
     memoryContext?: string;
     scheduleContext?: string;
     moodContext?: string;
+    cycleContext?: string;
     reminderContext?: string;
     botCatalog?: string;
     summary?: string;
@@ -275,6 +276,7 @@ BOT umum:
 
 ${parts.timeContext ? `${parts.timeContext}\n` : ''}
 ${parts.moodContext ? `Mood harianmu sekarang:\n${parts.moodContext}` : ''}
+${parts.cycleContext ? `Kondisi tubuhmu:\n${parts.cycleContext}` : ''}
 ${parts.scheduleContext ? `Jadwal/aktivitas harianmu (bandingkan dengan jam SEKARANG di atas):\n${parts.scheduleContext}` : ''}
 ${parts.agendaContext ? `${parts.agendaContext}` : ''}
 ${parts.dramaContext ? `\n${parts.dramaContext}\n` : ''}

@@ -71,6 +71,7 @@ import { TopicService } from '../../domain/topics/service';
 import { DramaService } from '../../domain/drama/service';
 import { AvailabilityService } from '../../domain/availability/service';
 import { WeatherService } from '../../domain/weather/service';
+import type { CycleContext } from '../../../shared/types';
 import { sanitizeEmojis } from '../../utils/emoji';
 import { env } from '../../config/env';
 import { extractDocumentText } from '../../utils/documents';
@@ -157,7 +158,11 @@ export class WhatsAppBot {
     private topicsService?: TopicService,
     private dramaService?: DramaService,
     private availabilityService?: AvailabilityService,
-    private weatherService?: { context: () => Promise<string> }
+    private weatherService?: { context: () => Promise<string> },
+    private cycleService?: {
+      getContext: (userId: string) => Promise<CycleContext>;
+      formatContext: (ctx: CycleContext) => string;
+    }
   ) {}
 
   async start(): Promise<void> {
@@ -1627,6 +1632,16 @@ export class WhatsAppBot {
     const memoryContext = this.memoryService.formatContext(relevant);
     const scheduleContext = this.scheduleService.formatTodayContext(schedule);
     const moodContext = this.moodService.formatContext(mood);
+
+    // Kondisi tubuh: siklus bulanan — mewarnai nada/energi balasan.
+    let cycleContext: string | undefined;
+    if (this.cycleService) {
+      try {
+        cycleContext = this.cycleService.formatContext(
+          await this.cycleService.getContext(userId)
+        );
+      } catch { /* optional */ }
+    }
     const activeReminders = this.reminderService
       ? await this.reminderService.list(userId, { status: 'active', limit: 5 })
       : [];
@@ -1698,6 +1713,7 @@ export class WhatsAppBot {
       agendaContext,
       dramaContext,
       weatherContext,
+      cycleContext,
     });
 
     const turnHistory: Message[] = [{ role: 'system', content: systemPrompt }];

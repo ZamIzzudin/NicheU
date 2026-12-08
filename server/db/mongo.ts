@@ -9,6 +9,7 @@ import {
   LifeEvent,
   Memory,
   PendingReply,
+  CycleState,
   PersonaProfile,
   ProactiveMessage,
   Reminder,
@@ -42,6 +43,7 @@ export class Database {
   topics!: Collection<TopicEntry>;
   lifeEvents!: Collection<LifeEvent>;
   pendingReplies!: Collection<PendingReply>;
+  cycleStates!: Collection<CycleState>;
 
   constructor(uri = env.mongodbUri) {
     this.client = new MongoClient(uri);
@@ -69,6 +71,7 @@ export class Database {
     this.topics = this.db.collection<TopicEntry>('topics');
     this.lifeEvents = this.db.collection<LifeEvent>('life_events');
     this.pendingReplies = this.db.collection<PendingReply>('pending_replies');
+    this.cycleStates = this.db.collection<CycleState>('cycle_states');
 
     await Promise.all([
       this.memories.createIndex({ userId: 1, createdAt: -1 }),

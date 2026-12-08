@@ -12,6 +12,7 @@ import { TopicService } from '../domain/topics/service';
 import { DramaService } from '../domain/drama/service';
 import { AvailabilityService } from '../domain/availability/service';
 import { formatDateInTz } from '../utils/time';
+import type { CycleContext } from '../../shared/types';
 
 export class JobScheduler {
   private timer: NodeJS.Timeout | null = null;
@@ -36,7 +37,11 @@ export class JobScheduler {
       userId: string,
       texts: string[],
       lateContext: string
-    ) => Promise<boolean>
+    ) => Promise<boolean>,
+    private cycleService?: {
+      getContext: (userId: string) => Promise<CycleContext>;
+      shouldAnnounce: (userId: string, ctx: Pick<CycleContext, 'lastPeriodStart'>) => boolean;
+    }
   ) {}
 
   start() {
@@ -67,6 +72,24 @@ export class JobScheduler {
       await this.maybeNightlySleep(userId);
 
       const persona = await this.personaService.get(userId);
+
+      // SIKLUS BULANAN: roll siklus jatuh tempo → hari pertama mens.
+      // ±55% siklus dia mengeluarkan keluhan/kabar di hari pertama;
+      // sisanya cukup samar lewat obrolan seharian (mood terwarnai).
+      if (this.cycleService) {
+        try {
+          const cyc = await this.cycleService.getContext(userId);
+          if (
+            cyc.phase === 'mens' &&
+            cyc.dayOfCycle === 1 &&
+            this.cycleService.shouldAnnounce(userId, cyc)
+          ) {
+            const queued = await this.proactiveService.enqueueCycleNotice(userId, cyc);
+            if (queued) console.log(`🩸 [cycle] kabar hari pertama diantrekan (${cyc.lastPeriodStart})`);
+          }
+        } catch { /* optional */ }
+      }
+
       const mood = await this.moodService.ensureToday(userId, persona);
       const schedule = await this.scheduleService.ensureToday(userId, persona, mood.current.label);
 

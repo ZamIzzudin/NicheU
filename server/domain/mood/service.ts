@@ -1,4 +1,5 @@
 import {
+  CycleContext,
   DailyMood,
   MoodHistoryEntry,
   MoodLabel,
@@ -77,7 +78,11 @@ const MOOD_META: Record<
 };
 
 export class MoodService {
-  constructor(private db: Database, private client: Client) {}
+  constructor(
+    private db: Database,
+    private client: Client,
+    private cycleService?: { getContext: (userId: string) => Promise<CycleContext> }
+  ) {}
 
   async getToday(userId: string, date = formatDateInTz()): Promise<DailyMood | null> {
     return this.db.moods.findOne({ userId, date });
@@ -105,6 +110,16 @@ export class MoodService {
     let label: MoodLabel = this.pickSeedLabel(persona);
     let note = this.defaultNote(label);
 
+    // Bias siklus bulanan — fase mens/PMS membuat mood lelah/sensitif
+    // lebih mungkin; ovulasi sebaliknya. Sebagai bias, bukan diktat.
+    let cycleBlock = '';
+    if (this.cycleService) {
+      try {
+        const cyc = await this.cycleService.getContext(userId);
+        cycleBlock = `KONDISI SIKLUS: ${cyc.hint}\nSesuaikan pilihan mood dengan fase ini (mens/PMS → lebih mungkin lelah/sensitif/kesal; ovulasi → lebih mungkin ceria/semangat), tapi tetap variasi — jangan deterministik.\n`;
+      } catch { /* optional */ }
+    }
+
     try {
       const result = await this.client.chat(
         [
@@ -125,7 +140,7 @@ Rules:
           },
           {
             role: 'user',
-            content: `Date: ${date}
+            content: `${cycleBlock}Date: ${date}
 Persona: ${
               persona
                 ? JSON.stringify({

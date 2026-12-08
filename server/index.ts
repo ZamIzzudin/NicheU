@@ -19,6 +19,7 @@ import { DramaService } from './domain/drama/service';
 import { AvailabilityService } from './domain/availability/service';
 import { formatTimeInTz } from './utils/time';
 import { WeatherService } from './domain/weather/service';
+import { CycleService } from './domain/cycle/service';
 import { WhatsAppBot } from './integrations/whatsapp/bot';
 import { JobScheduler } from './jobs/scheduler';
 import { createApiRouter } from './routes/api';
@@ -48,11 +49,12 @@ async function main() {
   const personaService = new PersonaService(db, client);
   const agendaService = new AgendaService(db);
   const topicService = new TopicService(db, client, agendaService);
-  const moodService = new MoodService(db, client);
+  const cycleService = new CycleService(db);
+  const moodService = new MoodService(db, client, cycleService);
   const dramaService = new DramaService(db, moodService, client);
   const availabilityService = new AvailabilityService(db);
   const weatherService = new WeatherService();
-  const scheduleService = new ScheduleService(db, client, agendaService, memoryService);
+  const scheduleService = new ScheduleService(db, client, agendaService, memoryService, cycleService);
   const conversationService = new ConversationService(db, client, memoryService);
   const reminderService = new ReminderService(db, client);
   const userStateService = new UserStateService(db);
@@ -69,7 +71,8 @@ async function main() {
     topicService,
     dramaService,
     availabilityService,
-    weatherService
+    weatherService,
+    cycleService
   );
   await proactiveService.init();
   console.log('✓ Proactive service ready\n');
@@ -117,7 +120,8 @@ async function main() {
       topicService,
       dramaService,
       availabilityService,
-      weatherService
+      weatherService,
+      cycleService
     );
     await whatsappBot.start();
     console.log('✓ WhatsApp bot started\n');
@@ -181,7 +185,8 @@ async function main() {
     // mengirim, jadi antrean dibiarkan menunggu.
     whatsappBot
       ? (userId, texts, lateContext) => whatsappBot.processQueuedReply(userId, texts, lateContext)
-      : undefined
+      : undefined,
+    cycleService
   );
   scheduler.start();
 

@@ -1,5 +1,6 @@
 import {
   Activity,
+  CycleContext,
   DailySchedule,
   Memory,
   MoodLabel,
@@ -25,7 +26,8 @@ export class ScheduleService {
     private db: Database,
     private client: Client,
     private agendaService?: AgendaService,
-    private memoryService?: MemoryService
+    private memoryService?: MemoryService,
+    private cycleService?: { getContext: (userId: string) => Promise<CycleContext> }
   ) {}
 
   async getToday(userId: string, date = formatDateInTz()): Promise<DailySchedule | null> {
@@ -72,6 +74,15 @@ export class ScheduleService {
     const isHoliday = confirmed.some(
       (a) => a.category === 'pulang_kampung' || a.category === 'liburan'
     );
+
+    // === Siklus bulanan: warna hari & intensitas aktivitas ===
+    let cycleBlock = '';
+    if (this.cycleService) {
+      try {
+        const cyc = await this.cycleService.getContext(userId);
+        cycleBlock = `\nKONDISI SIKLUS BULANAN (WAJIB tercermin di jadwal):\n${cycleScheduleRule(cyc)}\n`;
+      } catch { /* optional */ }
+    }
 
     const agendaBlock = confirmed.length
       ? `\nAGENDA TERKUNCI HARI INI (WAJIB ada di jadwal PERSIS di jam ini, jangan diubah/digeser/digabung — ini komitmen nyata, mis. les/konser/cuti/pulang kampung):\n${confirmed
@@ -148,13 +159,7 @@ ${isCutiDay || isHoliday ? '- HARI INI BUKAN HARI KERJA NORMAL: tidak ada kerja/
 
     const userPrompt = `Date: ${date}
 Timezone: ${getTimeZone()}
-Mood today: ${moodLabel || 'netral'}
-Persona: ${persona ? JSON.stringify({
-      name: persona.name,
-      role: persona.role,
-      traits: persona.traits,
-      speechStyle: persona.speechStyle,
-    }) : 'warm partner'}${bioBlock}${interestsBlock}${goalsBlock}${selfMemBlock}${agendaBlock}${tentativeBlock}${cutiBlock}
+Mood today: ${moodLabel || 'netral'}${cycleBlock}${bioBlock}${interestsBlock}${goalsBlock}${selfMemBlock}${agendaBlock}${tentativeBlock}${cutiBlock}
 `;
 
     let activities: Activity[] = [];
@@ -734,4 +739,26 @@ function agendaAttention(category: string): 'free' | 'soft' | 'hard' {
 
 function pad2(n: number): string {
   return String(n).padStart(2, '0');
+}
+
+/** Aturan jadwal per fase siklus — hari mens 1–2 paling ringan. */
+function cycleScheduleRule(cyc: {
+  phase: 'mens' | 'folikular' | 'ovulasi' | 'luteal' | 'pms';
+  dayOfCycle: number;
+  craving: string | null;
+}): string {
+  switch (cyc.phase) {
+    case 'mens':
+      if (cyc.dayOfCycle <= 2)
+        return `mens hari ${cyc.dayOfCycle} — hari LEBIH RINGAN: aktivitas malam santai DI RUMAH (rebahan/nonton/seru-seruan sendiri), HINDARI gym/olahraga berat & nongkrong keluar malam, lebih banyak rehat "free", tidur lebih awal. Energi rendah, lebih banyak jeda.`;
+      return `mens hari ${cyc.dayOfCycle} — energi masih agak rendah: aktivitas normal tapi porsi santai/rehat lebih banyak daripada biasanya.`;
+    case 'pms':
+      return 'fase PMS — mood naik-turun & ngidam: aktivitas lebih banyak di rumah/kedai dekat, sesekali jajan manis sendiri, hindari agenda berat di malam hari.';
+    case 'ovulasi':
+      return 'fase ovulasi — energi puncak: lebih aktif & sosial (janji dengan teman/gym/hobi lebih mungkin muncul di jadwal).';
+    case 'folikular':
+      return 'fase folikular — energi naik pelan: jadwal normal, mulai rajin kembali.';
+    default:
+      return 'fase luteal — jadwal normal.';
+  }
 }

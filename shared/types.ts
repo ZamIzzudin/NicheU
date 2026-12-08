@@ -25,9 +25,41 @@ export type ProactiveType =
   | 'idle_nudge'
   | 'user_request'
   | 'user_event_check'
+  | 'cycle_notice'
   | 'custom';
 
 export type ProactiveStatus = 'pending' | 'sending' | 'sent' | 'cancelled' | 'failed';
+
+// ===== Siklus bulanan (datang bulan) =====
+
+export type CyclePhase = 'mens' | 'folikular' | 'ovulasi' | 'luteal' | 'pms';
+
+export interface CycleState {
+  userId: string;
+  /** Tanggal mulai mens terakhir (YYYY-MM-DD, zona aplikasi). */
+  lastPeriodStart: string;
+  /** Panjang siklus saat ini (hari) — di-roll ulang tiap siklus (26–32). */
+  cycleLength: number;
+  /** Lama mens siklus ini (hari, 4–6). */
+  periodLength: number;
+  updatedAt: Date;
+}
+
+export interface CycleContext {
+  phase: CyclePhase;
+  /** Hari ke-N dalam siklus (1-based). */
+  dayOfCycle: number;
+  /** Hari ke-N di dalam fase saat ini. */
+  daysIntoPhase: number;
+  /** Estimasi hari menuju mens berikutnya (0 = hari-H). */
+  daysUntilNextPeriod: number;
+  /** Tanggal mulai siklus aktif (YYYY-MM-DD). */
+  lastPeriodStart: string;
+  /** Ngidam hari ini (stabil seharian, seeded) — null di fase netral. */
+  craving: string | null;
+  /** Baris ringkas fase untuk prompt mood/jadwal. */
+  hint: string;
+} 
 
 /** Ephemeral timed reminders — NOT long-term memories. Drop after sent/cancel. */
 export type ReminderStatus = 'pending' | 'sending' | 'sent' | 'cancelled' | 'failed';
