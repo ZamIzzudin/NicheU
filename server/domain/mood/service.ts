@@ -83,6 +83,13 @@ export class MoodService {
     return this.db.moods.findOne({ userId, date });
   }
 
+  private async getYesterday(userId: string): Promise<DailyMood | null> {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    const date = formatDateInTz(d);
+    return this.db.moods.findOne({ userId, date });
+  }
+
   async ensureToday(userId: string, persona?: PersonaProfile | null): Promise<DailyMood> {
     const date = formatDateInTz();
     const existing = await this.getToday(userId, date);
@@ -142,6 +149,25 @@ Persona: ${
         Number(parsed.valence),
         Number(parsed.energy)
       );
+
+      // CARRY-OVER: mood kemarin masih membekas hari ini (manusia tidak
+      // reset tiap pagi) — hari berat kemarin bikin pagi ini agak berat.
+      const yesterday = await this.getYesterday(userId);
+      if (yesterday && Math.abs(yesterday.current.valence) > 0.25) {
+        const carry = 0.3 * yesterday.current.valence;
+        const blended = this.clamp(snapshot.valence + carry, -1, 1);
+        const relabeled = this.labelFromAxes(blended, snapshot.energy);
+        const carriedNote =
+          carry < -0.05
+            ? `${note} (kemarin masih agak membekas...)`
+            : note;
+        return this.persistNewDay(
+          userId,
+          date,
+          this.snapshotFrom(relabeled, carriedNote, blended, snapshot.energy),
+          'generated'
+        );
+      }
       return this.persistNewDay(userId, date, snapshot, 'generated');
     } catch (error) {
       console.warn('Mood generation failed, using seed:', (error as Error).message);
@@ -165,6 +191,27 @@ Persona: ${
     const note = input.note?.trim() || day.current.note || this.defaultNote(label);
     const next = this.snapshotFrom(label, note, input.valence, input.energy);
     return this.applySnapshot(userId, day.date, next, input.source || 'manual');
+  }
+
+  /** Efek mood dari peristiwa hidup (drama engine) — saat resolved. */
+  async applyLifeEvent(
+    userId: string,
+    eventTitle: string,
+    effect: { valence?: number; energy?: number },
+    intensity: 'mild' | 'medium' | 'major' = 'mild'
+  ): Promise<DailyMood | null> {
+    const day = await this.ensureToday(userId);
+    const scale = intensity === 'major' ? 1 : intensity === 'medium' ? 0.7 : 0.4;
+    const dv = (effect.valence || 0) * scale;
+    const de = (effect.energy || 0) * scale;
+    if (Math.abs(dv) < 0.02 && Math.abs(de) < 0.02) return day;
+
+    const valence = this.clamp(day.current.valence + dv, -1, 1);
+    const energy = this.clamp(day.current.energy + de, 0, 1);
+    const label = this.labelFromAxes(valence, energy);
+    const note = `${day.current.note} — ${eventTitle}.`;
+    const next = this.snapshotFrom(label, note, valence, energy);
+    return this.applySnapshot(userId, day.date, next, 'life');
   }
 
   /** Mild mood drift from conversation tone / events. */

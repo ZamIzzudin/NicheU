@@ -6,6 +6,7 @@ import {
   ConversationState,
   DailyMood,
   DailySchedule,
+  LifeEvent,
   Memory,
   PersonaProfile,
   ProactiveMessage,
@@ -38,6 +39,7 @@ export class Database {
   agendas!: Collection<AgendaEvent>;
   selfStates!: Collection<SelfState>;
   topics!: Collection<TopicEntry>;
+  lifeEvents!: Collection<LifeEvent>;
 
   constructor(uri = env.mongodbUri) {
     this.client = new MongoClient(uri);
@@ -63,6 +65,7 @@ export class Database {
     this.agendas = this.db.collection<AgendaEvent>('agenda_events');
     this.selfStates = this.db.collection<SelfState>('self_states');
     this.topics = this.db.collection<TopicEntry>('topics');
+    this.lifeEvents = this.db.collection<LifeEvent>('life_events');
 
     await Promise.all([
       this.memories.createIndex({ userId: 1, createdAt: -1 }),
@@ -72,6 +75,8 @@ export class Database {
       this.agendas.createIndex({ userId: 1, category: 1 }),
       this.selfStates.createIndex({ userId: 1 }, { unique: true }),
       this.topics.createIndex({ userId: 1, createdAt: -1 }),
+      this.lifeEvents.createIndex({ userId: 1, status: 1, triggerAt: -1 }),
+      this.lifeEvents.createIndex({ userId: 1, dedupKey: 1 }, { sparse: true }),
       this.tools.createIndex({ name: 1 }, { unique: true }),
       this.tools.createIndex({ enabled: 1 }),
       this.toolExecutions.createIndex({ toolId: 1, timestamp: -1 }),

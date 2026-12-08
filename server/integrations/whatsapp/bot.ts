@@ -68,6 +68,7 @@ import { ReminderService } from '../../domain/reminder/service';
 import { UserStateService } from '../../domain/state/service';
 import { AgendaService } from '../../domain/agenda/service';
 import { TopicService } from '../../domain/topics/service';
+import { DramaService } from '../../domain/drama/service';
 import { sanitizeEmojis } from '../../utils/emoji';
 import { env } from '../../config/env';
 import { extractDocumentText } from '../../utils/documents';
@@ -151,7 +152,8 @@ export class WhatsAppBot {
     private reminderService?: ReminderService,
     private userStateService?: UserStateService,
     private agendaService?: AgendaService,
-    private topicsService?: TopicService
+    private topicsService?: TopicService,
+    private dramaService?: DramaService
   ) {}
 
   async start(): Promise<void> {
@@ -1436,6 +1438,14 @@ export class WhatsAppBot {
         .catch(() => undefined);
     }
 
+    // Konteks drama: hal yang LAGI dia alami/mikirin (friksi & arc).
+    let dramaContext: string | undefined;
+    if (this.dramaService) {
+      dramaContext = await this.dramaService
+        .activeContext(userId)
+        .catch(() => undefined);
+    }
+
     const systemPrompt = this.personaService.buildSystemPrompt({
       persona,
       memoryContext,
@@ -1446,6 +1456,7 @@ export class WhatsAppBot {
       summary: day.previousDaySummary || day.daySummary,
       timeContext: clock.promptBlock,
       agendaContext,
+      dramaContext,
     });
 
     const turnHistory: Message[] = [{ role: 'system', content: systemPrompt }];

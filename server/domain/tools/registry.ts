@@ -41,6 +41,19 @@ type ExecContext = {
   topicsService?: {
     recent: (userId: string, limit?: number) => Promise<any[]>;
   };
+  dramaService?: {
+    create: (userId: string, input: {
+      title: string;
+      description?: string;
+      category?: any;
+      intensity?: any;
+      source?: any;
+      expiresInDays?: number;
+    }) => Promise<any>;
+    list: (userId: string, status?: string) => Promise<any[]>;
+    resolve: (eventId: string, outcome: string, kind?: any) => Promise<any>;
+    arcSummary: (userId: string, persona?: any) => Promise<any>;
+  };
   memoryService?: {
     search: (userId: string, query: string, limit?: number) => Promise<unknown>;
     addMemory: (input: any) => Promise<unknown>;
@@ -542,6 +555,81 @@ export class ToolRegistry {
         };
       },
 
+      add_life_event: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.dramaService) {
+          return { success: false, error: 'No drama context' };
+        }
+        const title = String(args.title || '').trim();
+        if (!title) return { success: false, error: 'title required (kejadian hidupmu)' };
+        try {
+          const ev = await ctx.dramaService.create(userId, {
+            title: title.slice(0, 120),
+            description: args.description ? String(args.description).slice(0, 400) : undefined,
+            category: String(args.category || 'lainnya'),
+            intensity: String(args.intensity || 'mild'),
+            source: 'agent',
+            expiresInDays: 5,
+          });
+          return { success: true, message: 'Kejadian hidupmu tercatat — nanti bisa kamu ceritakan natural.', event: ev };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
+      resolve_life_event: async (args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.dramaService) {
+          return { success: false, error: 'No drama context' };
+        }
+        const outcome = String(args.outcome || '').trim();
+        if (!outcome) return { success: false, error: 'outcome required (bagaimana ceritanya berakhir)' };
+        try {
+          const events = await ctx.dramaService.list(userId, 'pending');
+          const active = await ctx.dramaService.list(userId, 'active');
+          const all = [...events, ...active];
+          const query = String(args.title || '').toLowerCase().trim();
+          const target =
+            (args.id ? all.find((e: any) => String(e._id) === String(args.id)) : undefined) ||
+            (query ? all.find((e: any) => e.title.toLowerCase().includes(query)) : undefined) ||
+            all[0];
+          if (!target) {
+            return { success: true, message: 'Tidak ada peristiwa hidup yang menunggu penyelesaian.' };
+          }
+          const resolved = await ctx.dramaService.resolve(String(target._id), outcome, 'sendiri');
+          return {
+            success: true,
+            message: `"${target.title}" selesai — mood & ingatanmu kini membawa ending ini.`,
+            resolved,
+          };
+        } catch (err: any) {
+          return { success: false, error: err?.message || String(err) };
+        }
+      },
+
+      get_life_events: async (_args, ctx) => {
+        const userId = ctx?.userId;
+        if (!userId || !ctx?.dramaService) {
+          return { success: false, error: 'No drama context' };
+        }
+        const [pending, active] = await Promise.all([
+          ctx.dramaService.list(userId, 'pending'),
+          ctx.dramaService.list(userId, 'active'),
+        ]);
+        const all = [...active, ...pending];
+        if (!all.length) return { success: true, message: 'Lagi nggak ada yang mengganjal — hidupmu tenang.' };
+        return {
+          success: true,
+          events: all.map((e: any) => ({
+            title: e.title,
+            description: e.description,
+            category: e.category,
+            intensity: e.intensity,
+            status: e.status,
+          })),
+        };
+      },
+
       create_followup: async (args, ctx) => {
         const userId = ctx?.userId;
         if (!userId || !ctx?.proactiveService) {
@@ -960,6 +1048,55 @@ export class ToolRegistry {
         description:
           'Topik segar hasil jelajah latar belakangmu (berita/update seputar minatmu: musik, buku, drakor, dll). Enak dipakai untuk membuka obrolan yang hidup — "eh kamu tau gak ternyata...".',
         category: 'information',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_add_life_event',
+        name: 'add_life_event',
+        description:
+          'Simpan KEJADIAN HIDUPMU yang lagi kamu alami/mikirin (mis. "besok review kinerja, deg-degan", "tengah malam mikirin kontrak kerja", "Bila ajak nonton tapi bentrok les") — kejadian ini bakal muncul natural di obrolanmu dan mempengaruhi moodmu. Gunakan untuk hal yang BERAT/PIKIRAN, bukan info netral.',
+        category: 'life',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          { name: 'title', type: 'string', description: 'Judul singkat kejadian, mis. "besok review kinerja"', required: true },
+          { name: 'description', type: 'string', description: 'Detail + perasaanmu tentangnya (first-person)', required: false },
+          {
+            name: 'category',
+            type: 'string',
+            description: 'kerja | les | sosial | keluarga | kesehatan | hubungan | milestone | lainnya',
+            required: false,
+          },
+          { name: 'intensity', type: 'string', description: 'mild | medium | major — seberapa berat bagi kamu', required: false },
+        ],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_resolve_life_event',
+        name: 'resolve_life_event',
+        description:
+          'Tandai kejadian hidupmu SUDAH BERAKHIR/ketemu penyelesaian (mis. review kinerja udah selesai hasilnya bagus, flu-nya mulai membaik). Panggil SETELAH kamu ceritakan atau saat kejadiannya benar-benar lewat — mood & ingatanmu akan membawa akhir ceritanya.',
+        category: 'life',
+        functionCode: 'async function execute(params) { return params; }',
+        parameters: [
+          { name: 'title', type: 'string', description: 'Judul/potongan judul kejadian yang selesai', required: false },
+          { name: 'outcome', type: 'string', description: 'Bagaimana berakhirnya (first-person), mis. "selesai, hasilnya oke, lega"', required: true },
+        ],
+        enabled: true,
+        builtin: true,
+        source: 'builtin',
+      },
+      {
+        id: 'builtin_get_life_events',
+        name: 'get_life_events',
+        description:
+          'Lihat daftar kejadian hidup yang LAGI kamu alami/mikirin (friksi, arc les, milestone). Berguna kalau kamu pengin ngecek lagi apa yang lagi mengganjal.',
+        category: 'life',
         functionCode: 'async function execute(params) { return params; }',
         parameters: [],
         enabled: true,

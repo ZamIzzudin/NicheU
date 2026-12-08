@@ -9,6 +9,7 @@ import { ReminderService } from '../domain/reminder/service';
 import { BotService } from '../domain/bots/service';
 import { AgendaService } from '../domain/agenda/service';
 import { TopicService } from '../domain/topics/service';
+import { DramaService } from '../domain/drama/service';
 import { formatDateInTz } from '../utils/time';
 
 export class JobScheduler {
@@ -27,7 +28,8 @@ export class JobScheduler {
     private sendMessage: (userId: string, text: string) => Promise<void>,
     private getActiveUserId: () => string | null,
     private agendaService?: AgendaService,
-    private topicService?: TopicService
+    private topicService?: TopicService,
+    private dramaService?: DramaService
   ) {}
 
   start() {
@@ -78,6 +80,17 @@ export class JobScheduler {
       if (this.topicService) {
         const ran = await this.topicService.maybeRunToday(userId, persona, schedule);
         if (ran) console.log('📰 Topic search dijalankan (jadwal lega)');
+      }
+
+      // DRAMA ENGINE: friksi, arc les, milestone kontrak, ultah teman,
+      // dan resolusi peristiwa (mood terpengaruh ending ceritanya).
+      if (this.dramaService) {
+        await this.dramaService.checkBirthdays(userId, persona, this.agendaService).catch(() => null);
+        await this.dramaService.checkMilestones(userId, persona).catch(() => null);
+        await this.dramaService.checkLesArc(userId).catch(() => null);
+        await this.dramaService.dailyRoll(userId, persona, schedule).catch(() => null);
+        const resolvedN = await this.dramaService.sweep(userId).catch(() => 0);
+        if (resolvedN > 0) console.log(`🎭 ${resolvedN} peristiwa hidup terselesaikan`);
       }
 
       if (typeof this.sendMessage === 'function') {

@@ -25,7 +25,8 @@ export class ProactiveService {
     private conversationService?: ConversationService,
     private memoryService?: MemoryService,
     private userStateService?: UserStateService,
-    private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> }
+    private topicService?: { freshTopic: (userId: string) => Promise<any>; markUsed: (ids: string[]) => Promise<void> },
+    private dramaService?: { activeContext: (userId: string) => Promise<string>; activeIds: (userId: string) => Promise<string[]>; markDiscussed: (ids: string[]) => Promise<void> }
   ) {}
 
   async init(): Promise<void> {
@@ -354,6 +355,23 @@ export class ProactiveService {
       }
     }
 
+    // ===== Drama kehidupan: hal yang lagi ia alami — bahan cerita =====
+    let dramaContext = '';
+    let dramaIds: string[] = [];
+    if (this.dramaService && ['midday_checkin', 'evening_wrap', 'commute_home', 'idle_nudge', 'morning_greeting'].includes(msg.type)) {
+      try {
+        const ctx = await this.dramaService.activeContext(userId);
+        if (ctx) {
+          dramaContext = ctx;
+          dramaIds = await this.dramaService.activeIds(userId);
+          // Tandai dibahas — 24 jam kemudian resolve (mood terpengaruh)
+          await this.dramaService.markDiscussed(dramaIds);
+        }
+      } catch {
+        /* optional */
+      }
+    }
+
     // ===== Konteks tambahan: percakapan hari ini + memori + pesan proaktif terkirim =====
     // Tujuan: jangan menanyakan hal yang sudah dibahas/diketahui user hari ini.
     let conversationContext = '';
@@ -474,6 +492,7 @@ Jadwal hari ini:
 ${scheduleContext}${conversationContext ? `\n\nKonteks percakapan:\n${conversationContext}\n` : ''}
 ${memoryContext ? `\nMemori penting:\n${memoryContext}\n` : ''}
 ${topicContext ? `\n${topicContext}\n` : ''}
+${dramaContext ? `\n${dramaContext}\n` : ''}
 ${sentProactiveContext ? `\nPesan proaktif terkirim baru-baru ini:\n${sentProactiveContext}\n` : ''}
 `;
 

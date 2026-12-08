@@ -42,6 +42,27 @@ interface SelfState {
   cutiDaysLeft: number;
   cutiTotal: number;
 }
+interface ArcMilestone {
+  id: string;
+  title: string;
+  date: string;
+  kind: 'deadline' | 'target' | 'anniversary';
+  description?: string;
+  daysLeft: number;
+}
+interface ArcEvent {
+  _id: string;
+  title: string;
+  description?: string;
+  category: string;
+  intensity: string;
+  status: string;
+}
+interface ArcData {
+  les: { sessionsDone: number; totalSessions: number; nextBeat: string | null };
+  milestones: ArcMilestone[];
+  activeEvents: ArcEvent[];
+}
 
 const STATUS_STYLE: Record<string, string> = {
   planned: 'bg-sage-pale text-sage-deep',
@@ -91,6 +112,7 @@ export default function NisaCalendar() {
   // Agenda sidebar
   const [selfState, setSelfState] = useState<SelfState | null>(null);
   const [upcoming, setUpcoming] = useState<CalOccurrence[]>([]);
+  const [arc, setArc] = useState<ArcData | null>(null);
   const [form, setForm] = useState({
     title: '',
     category: 'sosial',
@@ -125,6 +147,8 @@ export default function NisaCalendar() {
       const res = await axios.get('/api/agenda');
       setUpcoming(res.data.upcoming || []);
       setSelfState(res.data.selfState || null);
+      const arcRes = await axios.get('/api/life/arc');
+      setArc(arcRes.data || null);
     } catch (e: any) {
       console.error(e);
     }
@@ -201,6 +225,17 @@ export default function NisaCalendar() {
       setFormMsg(e?.response?.data?.error || 'Gagal menyimpan agenda');
     } finally {
       setSaving(false);
+    }
+  };
+
+  const resolveLifeEvent = async (id: string, title: string) => {
+    if (!confirm(`Tandai "${title}" selesai? (mood Nisa akan terpengaruh)`)) return;
+    try {
+      await axios.post(`/api/life/events/${id}/resolve`, { outcome: 'Selesai — berjalan baik.' });
+      load(month);
+      loadAgenda();
+    } catch (e: any) {
+      alert(e?.response?.data?.error || 'Gagal resolve');
     }
   };
 
@@ -358,6 +393,96 @@ export default function NisaCalendar() {
                         title="Batalkan agenda"
                       >
                         ✕
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+
+          <div className="card p-5">
+            <h3 className="mb-3 font-display text-lg font-bold text-brown">🎭 Peristiwa &amp; Arc</h3>
+
+            {arc?.milestones?.length ? (
+              <div className="mb-4 space-y-1.5">
+                {arc.milestones.map((m) => (
+                  <div
+                    key={m.id}
+                    className={`flex items-center justify-between gap-2 rounded-md px-3 py-2 text-xs ${
+                      m.daysLeft <= 90
+                        ? 'bg-coral-pale text-coral'
+                        : m.kind === 'deadline'
+                          ? 'bg-mustard-pale text-[#8A5B0E]'
+                          : 'bg-sage-pale text-sage-deep'
+                    }`}
+                    title={m.description}
+                  >
+                    <span className="font-semibold">{m.kind === 'deadline' ? '⏳' : '🎯'} {m.title}</span>
+                    <span className="whitespace-nowrap font-bold">
+                      {m.daysLeft > 0 ? `${m.daysLeft} hari` : 'tiba!'}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            {arc?.les ? (
+              <div className="mb-4">
+                <div className="mb-1 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-brown">📚 Les Inggris</span>
+                  <span className="text-ink-soft">
+                    {arc.les.sessionsDone}/{arc.les.totalSessions} sesi
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-cream-deep">
+                  <div
+                    className="h-full rounded-full bg-[#8b5cf6] transition-all"
+                    style={{
+                      width: `${Math.min(100, (arc.les.sessionsDone / arc.les.totalSessions) * 100)}%`,
+                    }}
+                  />
+                </div>
+                {arc.les.nextBeat ? (
+                  <div className="mt-1 text-[11px] text-ink-soft">beat berikutnya: {arc.les.nextBeat}</div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div className="mb-1 text-xs uppercase tracking-widest text-ink-soft">Lagi ia alami</div>
+            <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+              {!arc?.activeEvents?.length ? (
+                <div className="text-sm text-ink-soft">Tenang — tidak ada yang mengganjal.</div>
+              ) : (
+                arc.activeEvents.map((ev) => (
+                  <div key={ev._id} className="rounded-md bg-cream px-3 py-2">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <span
+                          className={`mr-1.5 pill-tag ${
+                            ev.intensity === 'major'
+                              ? 'bg-coral-pale text-coral'
+                              : ev.intensity === 'medium'
+                                ? 'bg-mustard-pale text-[#8A5B0E]'
+                                : 'bg-sage-pale text-sage-deep'
+                          }`}
+                        >
+                          {ev.intensity}
+                        </span>
+                        <span className="text-sm font-semibold text-brown">{ev.title}</span>
+                        {ev.status === 'active' ? (
+                          <span className="ml-1 pill-tag bg-[#ede9fe] text-[#5b21b6]">diceritakan</span>
+                        ) : null}
+                        {ev.description ? (
+                          <div className="mt-0.5 text-xs text-ink-soft">{ev.description}</div>
+                        ) : null}
+                      </div>
+                      <button
+                        onClick={() => resolveLifeEvent(ev._id, ev.title)}
+                        className="ml-1 shrink-0 text-xs text-ink-soft/60 hover:text-sage-deep"
+                        title="Tandai selesai"
+                      >
+                        ✓
                       </button>
                     </div>
                   </div>

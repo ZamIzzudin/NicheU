@@ -15,6 +15,7 @@ import { BotService } from './domain/bots/service';
 import { UserStateService } from './domain/state/service';
 import { AgendaService } from './domain/agenda/service';
 import { TopicService } from './domain/topics/service';
+import { DramaService } from './domain/drama/service';
 import { WhatsAppBot } from './integrations/whatsapp/bot';
 import { JobScheduler } from './jobs/scheduler';
 import { createApiRouter } from './routes/api';
@@ -44,9 +45,10 @@ async function main() {
   const personaService = new PersonaService(db, client);
   const agendaService = new AgendaService(db);
   const topicService = new TopicService(db, client, agendaService);
+  const moodService = new MoodService(db, client);
+  const dramaService = new DramaService(db, moodService);
   const scheduleService = new ScheduleService(db, client, agendaService, memoryService);
   const conversationService = new ConversationService(db, client, memoryService);
-  const moodService = new MoodService(db, client);
   const reminderService = new ReminderService(db, client);
   const userStateService = new UserStateService(db);
   const botService = new BotService(db);
@@ -59,7 +61,8 @@ async function main() {
     conversationService,
     memoryService,
     userStateService,
-    topicService
+    topicService,
+    dramaService
   );
   await proactiveService.init();
   console.log('✓ Proactive service ready\n');
@@ -86,6 +89,7 @@ async function main() {
     botService,
     agendaService,
     topicsService: topicService,
+    dramaService,
   });
 
   let whatsappBot: WhatsAppBot | null = null;
@@ -103,7 +107,8 @@ async function main() {
       reminderService,
       userStateService,
       agendaService,
-      topicService
+      topicService,
+      dramaService
     );
     await whatsappBot.start();
     console.log('✓ WhatsApp bot started\n');
@@ -149,7 +154,8 @@ async function main() {
     sendOutbound,
     () => env.authorizedPhone.replace(/\D/g, ''),
     agendaService,
-    topicService
+    topicService,
+    dramaService
   );
   scheduler.start();
 
@@ -172,6 +178,7 @@ async function main() {
       userStateService,
       agendaService,
       topicService,
+      dramaService,
     });
   app.use('/api', router);
 

@@ -13,6 +13,7 @@ import { UserStateService } from '../domain/state/service';
 import { BotService } from '../domain/bots/service';
 import { AgendaService } from '../domain/agenda/service';
 import { TopicService } from '../domain/topics/service';
+import { DramaService } from '../domain/drama/service';
 import { WhatsAppBot } from '../integrations/whatsapp/bot';
 import { Client } from '../core/client';
 import { Memory, MoodLabel } from '../../shared/types';
@@ -33,6 +34,7 @@ export function createApiRouter(deps: {
   userStateService: UserStateService;
   agendaService: AgendaService;
   topicService: TopicService;
+  dramaService: DramaService;
 }): Router {
   const router = Router();
   const {
@@ -50,6 +52,7 @@ export function createApiRouter(deps: {
     userStateService,
     agendaService,
     topicService,
+    dramaService,
   } = deps;
 
   // Must match WhatsApp bot storage key (digits-only AUTHORIZED_PHONE)
@@ -740,6 +743,64 @@ export function createApiRouter(deps: {
     try {
       const topics = await topicService.recent(userId(), 12);
       res.json({ topics });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  // ===== DRAMA ENGINE — peristiwa hidup & arc =====
+  router.get('/life/events', async (req, res) => {
+    try {
+      const status = req.query.status ? String(req.query.status) : undefined;
+      const events = await dramaService.list(userId(), status);
+      res.json({ events });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  router.post('/life/events', async (req, res) => {
+    try {
+      const { title, description, category, intensity, expires_in_days } = req.body || {};
+      if (!title || !String(title).trim()) {
+        res.status(400).json({ error: 'title wajib diisi' });
+        return;
+      }
+      const ev = await dramaService.create(userId(), {
+        title: String(title).trim().slice(0, 120),
+        description: description ? String(description).slice(0, 400) : undefined,
+        category: String(category || 'lainnya') as any,
+        intensity: String(intensity || 'mild') as any,
+        source: 'manual',
+        expiresInDays: Number(expires_in_days) || 3,
+      });
+      res.json({ success: true, event: ev });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  router.post('/life/events/:id/resolve', async (req, res) => {
+    try {
+      const outcome = String(req.body?.outcome || 'Selesai — berjalan baik.').slice(0, 300);
+      const ev = await dramaService.resolve(req.params.id, outcome, 'manual');
+      if (!ev) {
+        res.status(404).json({ error: 'Peristiwa tidak ditemukan' });
+        return;
+      }
+      res.json({ success: true, event: ev });
+    } catch (error) {
+      res.status(500).json({ error: (error as Error).message });
+    }
+  });
+
+  router.get('/life/arc', async (_req, res) => {
+    try {
+      const persona = await personaService.get(userId());
+      const arc = await dramaService.arcSummary(userId(), persona);
+      const active = await dramaService.list(userId(), 'pending');
+      const current = await dramaService.list(userId(), 'active');
+      res.json({ ...arc, activeEvents: [...current, ...active].slice(0, 8) });
     } catch (error) {
       res.status(500).json({ error: (error as Error).message });
     }

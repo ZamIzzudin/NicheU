@@ -9,7 +9,7 @@ export type MemoryCategory =
   | 'goal'
   | 'self';
 
-export type ToolCategory = 'productivity' | 'information' | 'lifestyle' | 'relationship' | 'system' | 'custom';
+export type ToolCategory = 'productivity' | 'information' | 'lifestyle' | 'relationship' | 'system' | 'custom' | 'life';
 
 export type ActivityStatus = 'planned' | 'ongoing' | 'done' | 'skipped';
 
@@ -233,6 +233,82 @@ export interface SelfProfile {
   interests?: string[];
   /** Target/rencana jangka panjang. */
   longTermGoals?: string[];
+  /** Teman dekat & keluarga — aktor pendukung kehidupan (ultah jadi agenda). */
+  friends?: LifeFriend[];
+  /** Milestone hidup besar (deadline kontrak, target, anniversary). */
+  milestones?: LifeMilestone[];
+}
+
+/** Teman/keluarga di kehidupan persona. */
+export interface LifeFriend {
+  name: string;
+  /** Panggilan akrab, mis. "Bila". */
+  nickname?: string;
+  /** MM-DD (tanpa tahun) — dipakai untuk agenda ultah tahunan. */
+  birthday?: string;
+  /** Relasi singkat. */
+  note?: string;
+}
+
+/** Peristiwa besar di garis waktu hidup persona. */
+export interface LifeMilestone {
+  id: string;
+  title: string;
+  /** ISO YYYY-MM-DD. */
+  date: string;
+  kind: 'deadline' | 'target' | 'anniversary';
+  description?: string;
+}
+
+// ================= DRAMA ENGINE — peristiwa kehidupan (Phase 3) =================
+
+export type LifeEventCategory =
+  | 'kerja'
+  | 'les'
+  | 'sosial'
+  | 'keluarga'
+  | 'kesehatan'
+  | 'hubungan'
+  | 'milestone'
+  | 'lainnya';
+
+export type LifeEventIntensity = 'mild' | 'medium' | 'major';
+
+export type LifeEventStatus = 'pending' | 'active' | 'resolved' | 'expired';
+
+export type LifeEventResolutionKind =
+  | 'cerita_sama_user'
+  | 'sendiri'
+  | 'berlalu'
+  | 'manual';
+
+export interface LifeEvent {
+  _id?: string;
+  userId: string;
+  title: string;
+  description?: string;
+  category: LifeEventCategory;
+  intensity: LifeEventIntensity;
+  /** Mulai kapan peristiwa ini "hidup" di benaknya. */
+  triggerAt: Date;
+  /** Kalau tidak pernah dibahas, berlalu diam-diam. */
+  expiresAt?: Date;
+  status: LifeEventStatus;
+  /** Peristiwa sudah sempat dibahas (proaktif menyebutnya). */
+  discussedAt?: Date;
+  resolution?: {
+    outcome: string;
+    kind: LifeEventResolutionKind;
+    moodEffect?: { valence?: number; energy?: number };
+    resolvedAt: Date;
+  };
+  source: 'generator' | 'agent' | 'milestone' | 'friend' | 'arc' | 'manual';
+  /** Kunci idempotensi (mis. les-test-8, bila-birthday-2027). */
+  dedupKey?: string;
+  relatedAgendaId?: string;
+  metadata?: Record<string, unknown>;
+  createdAt: Date;
+  updatedAt: Date;
 }
 
 export type AgendaCategory =
@@ -343,7 +419,7 @@ export type MoodLabel =
   | 'kesal'
   | 'semangat';
 
-export type MoodSource = 'generated' | 'drift' | 'manual' | 'activity' | 'conversation' | 'schedule';
+export type MoodSource = 'generated' | 'drift' | 'manual' | 'activity' | 'conversation' | 'schedule' | 'life';
 
 export interface MoodSnapshot {
   label: MoodLabel;
