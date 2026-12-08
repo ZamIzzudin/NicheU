@@ -242,13 +242,8 @@ export default function NisaCalendar() {
               ))}
             </div>
 
-            {/* grid hari persegi: tinggi = lebar, baris terbagi rata */}
-            <div
-              className="aspect-square grid grid-cols-7 gap-1.5"
-              style={{
-                gridTemplateRows: `repeat(${Math.ceil(cells.length / 7)}, minmax(0, 1fr))`,
-              }}
-            >
+            {/* tiap sel tanggal persegi 1:1 — tinggi baris mengikuti lebar sel */}
+            <div className="grid grid-cols-7 gap-1.5">
               {cells.map((c, i) => {
                 if (!c.date) return <div key={`blank-${i}`} />;
                 const sched = byDate.get(c.date);
@@ -261,7 +256,7 @@ export default function NisaCalendar() {
                   <button
                     key={c.date}
                     onClick={() => c.date && setSelected(c.date)}
-                    className={`flex flex-col rounded-lg border p-1.5 text-left transition ${
+                    className={`flex aspect-square flex-col rounded-lg border p-1.5 text-left transition ${
                       isSel
                         ? 'border-coral bg-coral-pale/50'
                         : hasData
