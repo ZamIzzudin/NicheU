@@ -584,6 +584,10 @@ export interface ProactiveMessage {
     textHint?: string;
     activityId?: string;
     activityTitle?: string;
+    /** Waktu mulai aktivitas terkait (untuk guard pamit basi — kabar
+     *  "aku mau mulai" yang terkirim lama SETELAH mulai lebih buruk
+     *  daripada diam). */
+    activityStart?: string | Date;
     /** Kunci topik untuk dedup antar sumber trigger (schedule vs permintaan
      *  user), mis. "commute_leave" — cegah follow-up chat dobel. */
     topicKey?: string;

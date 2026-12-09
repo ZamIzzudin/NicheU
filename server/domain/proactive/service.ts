@@ -348,6 +348,56 @@ export class ProactiveService {
       (msg as any)?.value !== undefined ? (msg as any).value : ((msg as any) || null);
     if (!claimed || !(claimed as any)._id) return 0;
 
+    // KABAR ORGANIK BARU SAJA TERJADI — chat nyata mengalahkan pesan
+    // terjadwal: jangan sapa dobel (pagi 9 Des: activity_end 07:00,
+    // balasan antrean 07:04, pamit 07:06, lalu sapaan pagi 08:00 — 4 kabar
+    // menumpuk isi nyaris sama).
+    if (['morning_greeting', 'midday_checkin', 'evening_wrap'].includes(claimed.type)) {
+      const lastDoc = await this.db.meta
+        .findOne({ _id: `lastoutbound:${userId}` } as any)
+        .catch(() => null);
+      const lastAt = lastDoc ? Number((lastDoc as any).value) || 0 : 0;
+      if (lastAt > 0) {
+        const ageMin = (Date.now() - lastAt) / 60_000;
+        const windowMin = claimed.type === 'morning_greeting' ? 90 : 25;
+        if (ageMin < windowMin) {
+          await this.db.proactive.updateOne(
+            { _id: (claimed as any)._id },
+            { $set: { status: 'cancelled', error: 'kabar-organik-baru-terjadi' } }
+          );
+          console.log(
+            `🤫 Checkpoint [${claimed.type}] dilewat — obrolan organik baru saja terjadi (${Math.round(ageMin)} mnt lalu)`
+          );
+          return 0;
+        }
+      }
+    }
+
+    // PAMIT BASI: aktivitas sudah lama dimulai — kabar "aku mau mulai" jam
+    // kemudian lebih buruk daripada diam.
+    if (claimed.type === 'activity_start') {
+      const startAt = (claimed.payload as any)?.activityStart;
+      if (startAt && Date.now() > new Date(startAt).getTime() + 10 * 60_000) {
+        await this.db.proactive.updateOne(
+          { _id: (claimed as any)._id },
+          { $set: { status: 'cancelled', error: 'pamit-terlambat' } }
+        );
+        console.log(`🤫 Pamit [${(claimed.payload as any)?.activityTitle || ''}] basi — dilewat`);
+        return 0;
+      }
+    }
+    // KABAR "SELESAI" BASI (digeser quiet hours/busy berlama-lama).
+    if (
+      claimed.type === 'activity_end' &&
+      Date.now() > new Date(claimed.dueAt).getTime() + 45 * 60_000
+    ) {
+      await this.db.proactive.updateOne(
+        { _id: (claimed as any)._id },
+        { $set: { status: 'cancelled', error: 'kabar-selesai-terlambat' } }
+      );
+      return 0;
+    }
+
     this.sending = true;
     try {
       // Dedup: if same type already sent recently (10 min), skip
@@ -415,6 +465,13 @@ export class ProactiveService {
         { $set: { value: this.lastSentAt, updatedAt: new Date() } },
         { upsert: true }
       );
+      await this.db.meta
+        .updateOne(
+          { _id: `lastoutbound:${userId}` } as any,
+          { $set: { value: Date.now(), updatedAt: new Date() } },
+          { upsert: true }
+        )
+        .catch(() => null);
       console.log(`📤 Proactive sent [${claimed.type}]`);
       return 1;
     } catch (error: any) {

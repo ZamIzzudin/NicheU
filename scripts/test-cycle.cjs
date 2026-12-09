@@ -59,6 +59,7 @@ function makeDb() {
       findOne: async (q) =>
         store.proactive.find((m) => m.userId === q.userId && m.type === q.type && m.payload.topicKey === q['payload.topicKey']) || null,
       insertOne: async (doc) => { store.proactive.push(doc); return { insertedId: 'x' }; },
+      insertMany: async (docs) => { store.proactive.push(...docs); return { insertedIds: docs.map(() => 'x') }; },
       updateMany: async () => ({ modifiedCount: 0 }),
       countDocuments: async () => 0,
       findOneAndUpdate: async () => null,

@@ -45,7 +45,28 @@ export class ScheduleService {
     return this.generateForDate(userId, date, persona, moodLabel);
   }
 
+  /** Guard anti-race: generateForDate bisa dipanggil hampir bersamaan dari
+   *  tick scheduler, pre-generate malam, dan message handler. Dua generate
+   *  paralel menghasilkan dua jadwal beda + dua set pesan proaktif yang saling
+   *  meniadakan (dobel batch 22:00). Pemanggil paralel menunggu promise yang sama. */
+  private inflight = new Map<string, Promise<DailySchedule>>();
+
   async generateForDate(
+    userId: string,
+    date: string,
+    persona?: PersonaProfile | null,
+    moodLabel?: MoodLabel
+  ): Promise<DailySchedule> {
+    const key = `${userId}|${date}`;
+    const running = this.inflight.get(key);
+    if (running) return running;
+    const p = this.generateForDateInner(userId, date, persona, moodLabel);
+    p.finally(() => this.inflight.delete(key)).catch(() => null);
+    this.inflight.set(key, p);
+    return p;
+  }
+
+  private async generateForDateInner(
     userId: string,
     date: string,
     persona?: PersonaProfile | null,
@@ -88,9 +109,9 @@ export class ScheduleService {
       ? `\nAGENDA TERKUNCI HARI INI (WAJIB ada di jadwal PERSIS di jam ini, jangan diubah/digeser/digabung — ini komitmen nyata, mis. les/konser/cuti/pulang kampung):\n${confirmed
           .map(
             (a) =>
-              `- ${pad2(new Date(a.startAt).getHours())}:${pad2(new Date(a.startAt).getMinutes())}-${pad2(
-                new Date(a.endAt).getHours()
-              )}:${pad2(new Date(a.endAt).getMinutes())} ${a.title}${
+              `- ${formatTimeInTz(new Date(a.startAt))}-${formatTimeInTz(
+                new Date(a.endAt)
+              )} ${a.title}${
                 a.recurring ? ' (rutin)' : ''
               }${a.description ? ` — ${a.description}` : ''}`
           )
@@ -421,6 +442,7 @@ Mood today: ${moodLabel || 'netral'}${cycleBlock}${bioBlock}${interestsBlock}${g
         payload: {
           activityId: activity.id,
           activityTitle: activity.title,
+          activityStart: activity.startAt,
           textHint: `Mau mulai ${activity.title} (jam ${formatTimeInTz(
             new Date(activity.startAt)
           )}-${formatTimeInTz(new Date(activity.endAt))}) — pamit singkat & hangat ke user, sebut kira-kira sampai jam ${formatTimeInTz(
@@ -458,6 +480,7 @@ Mood today: ${moodLabel || 'netral'}${cycleBlock}${bioBlock}${interestsBlock}${g
         payload: {
           activityId: activity.id,
           activityTitle: activity.title,
+          activityStart: activity.startAt,
           textHint: `Mau ${activity.title} (jam ${formatTimeInTz(
             new Date(activity.startAt)
           )}-${formatTimeInTz(new Date(activity.endAt))}) — kabari user SEBELUM mulai: pamit santai & hangat, bilang selama itu balesan kamu bakal LAMBAT karena fokus (dia masih bisa chat, tapi kamu telat bales — bukan hilang). Bukan laporan formal — seperti orang yang memang mengetik duluan sebelum sibuk.`,

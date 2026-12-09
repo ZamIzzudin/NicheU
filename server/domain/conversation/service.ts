@@ -248,6 +248,26 @@ export class ConversationService {
    * 2) write short previousDaySummary
    * 3) clear day transcript
    */
+  /** Tanda giliran keluar terakhir Nisa (chat organik, antrean, atau
+   *  proaktif). Dipakai pesan proaktif untuk tidak dobel dengan obrolan
+   *  yang baru saja terjadi secara alami. */
+  async markOutbound(userId: string): Promise<void> {
+    await this.db.meta
+      .updateOne(
+        { _id: `lastoutbound:${userId}` } as any,
+        { $set: { value: Date.now(), updatedAt: new Date() } },
+        { upsert: true }
+      )
+      .catch(() => null);
+  }
+
+  async lastOutboundAt(userId: string): Promise<number> {
+    const doc = await this.db.meta
+      .findOne({ _id: `lastoutbound:${userId}` } as any)
+      .catch(() => null);
+    return doc ? Number((doc as any).value) || 0 : 0;
+  }
+
   async sleepAndReset(userId: string, forDate?: string): Promise<{
     storedMemories: number;
     previousDaySummary?: string;

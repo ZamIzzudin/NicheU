@@ -5,7 +5,8 @@ import {
   SelfState,
 } from '../../../shared/types';
 import { Database } from '../../db/mongo';
-import { formatDateInTz, zonedDateTime } from '../../utils/time';
+import { env } from '../../config/env';
+import { formatDateInTz, formatTimeInTz, zonedDateTime } from '../../utils/time';
 
 /** Satu kemunculan konkret agenda pada tanggal tertentu. */
 export interface AgendaOccurrence {
@@ -223,13 +224,13 @@ export class AgendaService {
   }
 
   private toOccurrence(ev: AgendaEvent, dateISO: string): AgendaOccurrence {
-    // terapkan jam dari startAt ke tanggal target
-    const sh = new Date(ev.startAt).getHours();
-    const sm = new Date(ev.startAt).getMinutes();
-    const eh = new Date(ev.endAt).getHours();
-    const em = new Date(ev.endAt).getMinutes();
-    const startAt = zonedDateTime(dateISO, `${pad(sh)}:${pad(sm)}`);
-    let endAt = zonedDateTime(dateISO, `${pad(eh)}:${pad(em)}`);
+    // terapkan jam dari startAt ke tanggal target — jam dibaca di ZONA WAKTU
+    // APLIKASI (bukan jam lokal kontainer! di Docker default UTC, les 19:30
+    // WIB tersimpan 12:30Z akan terbaca 12:30 dan merusak seluruh jadwal)
+    const sHm = formatTimeInTz(new Date(ev.startAt), env.timezone);
+    const eHm = formatTimeInTz(new Date(ev.endAt), env.timezone);
+    const startAt = zonedDateTime(dateISO, sHm);
+    let endAt = zonedDateTime(dateISO, eHm);
     if (endAt <= startAt) {
       // lintas tengah malam — geser ke besok
       endAt = new Date(endAt.getTime() + 24 * 60 * 60 * 1000);
@@ -264,7 +265,7 @@ export class AgendaService {
       lines.push('Terkonfirmasi mendatang:');
       for (const o of future.slice(0, 12)) {
         lines.push(
-          `- ${o.date} ${pad(new Date(o.startAt).getHours())}:${pad(new Date(o.startAt).getMinutes())} ${o.title} (${o.category}${o.recurring ? ', berulang' : ''}${o.fixed ? ', PENTING' : ''})`
+          `- ${o.date} ${formatTimeInTz(new Date(o.startAt), env.timezone)} ${o.title} (${o.category}${o.recurring ? ', berulang' : ''}${o.fixed ? ', PENTING' : ''})`
         );
       }
     }

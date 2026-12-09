@@ -41,6 +41,16 @@ async function main() {
   console.log(`  Gateway: ${env.apiBaseUrl}`);
   console.log(`  Model: ${env.apiModel}\n`);
 
+  // Klien khusus generate jadwal — tugas terstruktur yang sensitif kualitas
+  // model (jadwal buruk merusak seluruh hidup hari itu).
+  const scheduleClient =
+    env.scheduleModel !== env.apiModel
+      ? new Client({ name: env.scheduleModel, base_url: env.apiBaseUrl, api_key: env.apiKey })
+      : client;
+  if (scheduleClient !== client) {
+    console.log(`📅 Jadwal pakai model terpisah: ${env.scheduleModel}\n`);
+  }
+
   const tools = new ToolRegistry(db);
   await tools.init();
   console.log(`🔧 Tools loaded (${tools.getAllTools().length})\n`);
@@ -54,7 +64,7 @@ async function main() {
   const dramaService = new DramaService(db, moodService, client);
   const availabilityService = new AvailabilityService(db);
   const weatherService = new WeatherService();
-  const scheduleService = new ScheduleService(db, client, agendaService, memoryService, cycleService);
+  const scheduleService = new ScheduleService(db, scheduleClient, agendaService, memoryService, cycleService);
   const conversationService = new ConversationService(db, client, memoryService);
   const reminderService = new ReminderService(db, client);
   const userStateService = new UserStateService(db);

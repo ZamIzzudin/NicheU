@@ -1954,6 +1954,9 @@ export class WhatsAppBot {
     // Kirim teks — kecuali agent memilih diam ([noreply]) atau react-only
     if (!channel.wantsSilent && reply) {
       await this.sendTextBubbles(from, reply, picked.quote);
+      // Tanda giliran keluar organik — dipakai untuk menekan pesan proaktif
+      // yang bakal dobel (mis. sapaan pagi 10 menit setelah balas chat).
+      await this.conversationService.markOutbound(userId).catch(() => null);
     } else {
       console.log(
         `🤫 Silent turn${channel.reactEmoji ? ' (react-only)' : ''} — tidak mengirim teks`

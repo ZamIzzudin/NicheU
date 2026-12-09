@@ -45,6 +45,9 @@ export const env = {
   apiBaseUrl: required('API_BASE_URL', 'https://api.openai.com/v1').replace(/\/$/, ''),
   apiKey: required('API_KEY', ''),
   apiModel: required('API_MODEL', 'gpt-4o-mini'),
+  /** Model khusus generate jadwal harian — tugas terstruktur berat yang
+   *  sensitif kualitas (bisa beda dari API_MODEL). Default = API_MODEL. */
+  scheduleModel: process.env.SCHEDULE_MODEL || process.env.API_MODEL || 'gpt-4o-mini',
   embeddingModel: required('EMBEDDING_MODEL', 'text-embedding-3-small'),
   /** Vision-capable model for image understanding (defaults to API_MODEL). */
   visionModel: process.env.VISION_MODEL || process.env.API_MODEL || 'gpt-4o-mini',
